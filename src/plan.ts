@@ -1,0 +1,117 @@
+import type { Agent, Outcome, PlanEntry, Task } from "./types.ts";
+
+export const PLAN_MARKER = "```codlero-plan";
+
+export const agentName = (id: string) => `Agent ${id.slice(1)}`;
+
+/** Der Plan erscheint als Karte, deshalb wird sein Rohtext im Chat ausgeblendet. */
+export const withoutPlan = (text: string) => text.split(PLAN_MARKER)[0].trimEnd();
+
+export function planningPrompt(goal: string, agents: Agent[]): string {
+  const team = agents.map(({ id, model }) => `- ${id}: ${agentName(id)} (${model.name})`).join("\n");
+  return `Du koordinierst ein Team von KI-Agenten in diesem Projekt. In diesem Schritt planst du nur und änderst nichts.
+
+Team:
+${team}
+
+Sieh dir das Projekt an, soweit nötig. Teile die Arbeit dann so auf, dass alle gleichzeitig arbeiten können:
+- Jeder Agent arbeitet in einer eigenen Kopie des Projekts und sieht die Änderungen der anderen nicht.
+- Zwei Agenten dürfen nicht dieselbe Datei ändern, sonst entstehen Konflikte beim Zusammenführen.
+- Lege gemeinsame Schnittstellen (Dateinamen, Funktionen, Datenformate) in den Aufgaben genau fest.
+- Ist die Arbeit zu klein zum Aufteilen, gib nur einem Agenten eine Aufgabe.
+
+Erkläre den Plan zuerst in wenigen Sätzen. Beende die Antwort dann mit genau einem Block in dieser Form:
+
+${PLAN_MARKER}
+{"tasks": [{"agent": "a1", "title": "Kurzer Titel", "instructions": "Vollständige Anweisung"}]}
+\`\`\`
+
+Ist die Nachricht nur eine Frage und gibt es nichts umzusetzen, beantworte sie ohne diesen Block.
+
+Nachricht des Nutzers:
+${goal}`;
+}
+
+export function workerPrompt(plan: PlanEntry, task: Task): string {
+  const others = plan.tasks
+    .filter((other) => other !== task)
+    .map((other) => `- ${agentName(other.agent)}: ${other.title}`)
+    .join("\n");
+  return `Du bist ${agentName(task.agent)} in einem Team und arbeitest in deiner eigenen Kopie des Projekts.
+
+Gesamtziel:
+${plan.goal}
+
+Deine Aufgabe: ${task.title}
+${task.instructions}
+${others ? `\nDie anderen erledigen gleichzeitig:\n${others}\n` : ""}
+Bleib bei deiner Aufgabe und ändere keine Dateien, die zu den anderen gehören. Arbeite nur in deinem aktuellen Ordner. Committen und Zusammenführen übernimmt die App. Fasse am Ende kurz zusammen, was du gemacht hast.`;
+}
+
+/**
+ * Liest den Plan aus der Antwort des Koordinators. `null` heißt, er hat nur geantwortet.
+ * Mehrere Aufgaben für denselben Agenten werden zusammengefasst.
+ */
+export function parsePlan(text: string, agentIds: string[]): Task[] | null {
+  const start = text.indexOf(PLAN_MARKER);
+  if (start < 0) return null;
+  const body = text.slice(start + PLAN_MARKER.length);
+  const end = body.lastIndexOf("```");
+
+  let data: unknown;
+  try {
+    data = JSON.parse(end < 0 ? body : body.slice(0, end));
+  } catch {
+    throw new Error("Der Plan des Koordinators ist nicht lesbar.");
+  }
+  const raw = (data as { tasks?: unknown } | null)?.tasks;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new Error("Der Plan des Koordinators enthält keine Aufgaben.");
+  }
+
+  const tasks = new Map<string, Task>();
+  for (const item of raw as Partial<Task>[]) {
+    const { agent, title, instructions } = item ?? {};
+    if (typeof agent !== "string" || typeof title !== "string" || typeof instructions !== "string") {
+      throw new Error("Im Plan des Koordinators ist eine Aufgabe unvollständig.");
+    }
+    if (!agentIds.includes(agent)) {
+      throw new Error(`Der Plan nennt einen Agenten, den es nicht gibt: ${agent}`);
+    }
+    const known = tasks.get(agent);
+    if (known) {
+      known.title += `; ${title}`;
+      known.instructions += `\n\n${title}\n${instructions}`;
+    } else {
+      tasks.set(agent, { agent, title, instructions });
+    }
+  }
+  return [...tasks.values()];
+}
+
+export function describeOutcome({ agentId, status, branch, files, message }: Outcome): string {
+  const name = agentName(agentId);
+  const list = files.length > 5 ? `${files.slice(0, 5).join(", ")} und ${files.length - 5} weitere` : files.join(", ");
+  switch (status) {
+    case "merged":
+      return `${name}: ins Projekt übernommen (${list})`;
+    case "unchanged":
+      return `${name}: keine Dateien geändert`;
+    case "conflict":
+      return `${name}: Konflikt in ${list}. Die Arbeit wurde nicht übernommen und liegt auf dem Branch ${branch}.`;
+    case "kept":
+      return `${name}: nicht übernommen, die Arbeit liegt auf dem Branch ${branch}.`;
+    case "failed":
+      return `${name}: Die Arbeit konnte nicht übernommen werden. ${message ?? ""}`.trimEnd();
+  }
+}
+
+/** Was der Koordinator über die letzte Runde wissen muss. */
+export function roundReport(plan: PlanEntry, outcomes: Outcome[], answers: Map<string, string>): string {
+  const parts = plan.tasks.map((task) => {
+    const outcome = outcomes.find(({ agentId }) => agentId === task.agent);
+    const answer = (answers.get(task.agent) ?? "").trim().slice(-1500);
+    return `${outcome ? describeOutcome(outcome) : agentName(task.agent)}\nAufgabe: ${task.title}\n${answer}`;
+  });
+  return `Ergebnis der letzten Teamrunde:\n\n${parts.join("\n\n")}`;
+}

@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { MAX_AGENTS, addAgent, addText, addTool, newChat, repair, titleFrom } from "../src/chat.ts";
+import { PLAN_MARKER, parsePlan, planningPrompt, withoutPlan, workerPrompt } from "../src/plan.ts";
+import type { Entry, PlanEntry } from "../src/types.ts";
+
+const block = (value: unknown) => `Erst so, dann so.\n\n${PLAN_MARKER}\n${JSON.stringify(value)}\n\`\`\``;
+
+test("liest den Plan und blendet ihn im Text aus", () => {
+  const text = block({ tasks: [{ agent: "a1", title: "UI", instructions: "Nutze ```html Blöcke```" }] });
+  assert.deepEqual(parsePlan(text, ["a1", "a2"]), [
+    { agent: "a1", title: "UI", instructions: "Nutze ```html Blöcke```" },
+  ]);
+  assert.equal(withoutPlan(text), "Erst so, dann so.");
+});
+
+test("eine reine Antwort ist kein Plan", () => {
+  assert.equal(parsePlan("Das Projekt nutzt Rust.", ["a1"]), null);
+});
+
+test("fasst Aufgaben desselben Agenten zusammen", () => {
+  const tasks = parsePlan(
+    block({
+      tasks: [
+        { agent: "a1", title: "A", instructions: "eins" },
+        { agent: "a1", title: "B", instructions: "zwei" },
+      ],
+    }),
+    ["a1"],
+  );
+  assert.equal(tasks?.length, 1);
+  assert.match(tasks![0].instructions, /eins[\s\S]*zwei/);
+});
+
+test("lehnt kaputte Pläne ab", () => {
+  assert.throws(() => parsePlan(`${PLAN_MARKER}\n{kaputt\n\`\`\``, ["a1"]), /nicht lesbar/);
+  assert.throws(() => parsePlan(block({ tasks: [] }), ["a1"]), /keine Aufgaben/);
+  assert.throws(() => parsePlan(block({ tasks: [{ agent: "a1" }] }), ["a1"]), /unvollständig/);
+  assert.throws(
+    () => parsePlan(block({ tasks: [{ agent: "a9", title: "x", instructions: "x" }] }), ["a1"]),
+    /a9/,
+  );
+});
+
+test("Aufträge nennen Ziel, Team und die Aufgaben der anderen", () => {
+  const chat = newChat();
+  chat.agents = addAgent(chat.agents);
+  assert.match(planningPrompt("Baue eine Uhr", chat.agents), /a2: Agent 2[\s\S]*Baue eine Uhr/);
+
+  const plan: PlanEntry = {
+    kind: "plan",
+    id: "p",
+    goal: "Baue eine Uhr",
+    status: "open",
+    tasks: [
+      { agent: "a1", title: "HTML", instructions: "Seite" },
+      { agent: "a2", title: "CSS", instructions: "Stil" },
+    ],
+  };
+  const prompt = workerPrompt(plan, plan.tasks[0]);
+  assert.match(prompt, /Deine Aufgabe: HTML/);
+  assert.match(prompt, /Agent 2: CSS/);
+});
+
+test("vergibt fortlaufende Agenten bis zur Obergrenze", () => {
+  let agents = newChat().agents;
+  agents = addAgent(addAgent(agents)).filter(({ id }) => id !== "a2");
+  assert.deepEqual(addAgent(agents).map(({ id }) => id), ["a1", "a3", "a4"]);
+  for (let i = 0; i < 10; i++) agents = addAgent(agents);
+  assert.equal(agents.length, MAX_AGENTS);
+});
+
+test("ordnet gleichzeitige Ausgaben dem richtigen Agenten zu", () => {
+  const entries: Entry[] = [{ kind: "user", text: "Los" }];
+  addText(entries, "a1", "Hal");
+  addText(entries, "a2", "Moin");
+  addText(entries, "a1", "lo");
+  addTool(entries, "a1", "1", "read", "running");
+  addTool(entries, "a1", "2", "edit", "running");
+  addTool(entries, "a1", "1", "read", "completed");
+  addText(entries, "a1", "Fertig");
+  assert.deepEqual(entries.slice(1), [
+    { kind: "text", agent: "a1", text: "Hallo" },
+    { kind: "text", agent: "a2", text: "Moin" },
+    {
+      kind: "tools",
+      agent: "a1",
+      calls: [
+        { callId: "1", name: "read", status: "completed" },
+        { callId: "2", name: "edit", status: "running" },
+      ],
+    },
+    { kind: "text", agent: "a1", text: "Fertig" },
+  ]);
+
+  entries.push({ kind: "user", text: "Weiter" });
+  addText(entries, "a1", "Neu");
+  assert.deepEqual(entries.at(-1), { kind: "text", agent: "a1", text: "Neu" });
+});
+
+test("markiert unterbrochene Arbeit nach einem Neustart", () => {
+  const chat = newChat();
+  addTool(chat.entries, "a1", "1", "shell", "running");
+  chat.entries.push({ kind: "plan", id: "p", goal: "", tasks: [], status: "running" });
+  const [tools, plan] = repair(chat).entries;
+  assert.equal(tools.kind === "tools" && tools.calls[0].status, "stopped");
+  assert.equal(plan.kind === "plan" && plan.status, "interrupted");
+});
+
+test("kürzt lange Titel", () => {
+  assert.equal(titleFrom("Baue eine Uhr\nmit Zeigern"), "Baue eine Uhr");
+  assert.equal(titleFrom("x".repeat(80)).length, 48);
+});

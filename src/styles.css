@@ -1,0 +1,449 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f7f7f5, #191a1c);
+  --surface: light-dark(#ffffff, #232427);
+  --border: light-dark(#dcdcd6, #37393d);
+  --text: light-dark(#1f2023, #ececea);
+  --muted: light-dark(#66686e, #a0a2a8);
+  --accent: light-dark(#0f766e, #2dd4bf);
+  --on-accent: light-dark(#ffffff, #06211e);
+  --danger: light-dark(#b42318, #ff8a7a);
+  font: 15px/1.55 "Segoe UI", system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  display: flex;
+}
+
+/* Chatliste */
+
+aside {
+  flex: none;
+  width: 220px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.brand {
+  padding-inline: 4px;
+}
+
+#chat-list {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+#chat-list li {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+
+#chat-list li:hover,
+#chat-list li.active {
+  background: var(--bg);
+}
+
+#chat-list button {
+  border: 0;
+  background: none;
+}
+
+.chat-open {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  text-align: left;
+}
+
+.chat-open span {
+  display: block;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.active .chat-title {
+  font-weight: 600;
+}
+
+.busy .chat-title::before {
+  content: "● ";
+  color: var(--accent);
+}
+
+.chat-delete {
+  padding: 4px 8px;
+  color: var(--muted);
+  opacity: 0;
+}
+
+li:hover .chat-delete,
+.chat-delete:focus-visible,
+.chat-delete[data-confirm] {
+  opacity: 1;
+}
+
+.chat-delete[data-confirm] {
+  color: var(--danger);
+}
+
+/* Arbeitsbereich */
+
+.workspace {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+header,
+.panel,
+#composer {
+  flex: none;
+  padding: 10px 16px;
+  background: var(--surface);
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.spacer {
+  flex: 1;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+button {
+  padding: 6px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+button:disabled,
+select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.project {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quiet {
+  background: transparent;
+}
+
+.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.panel {
+  border-bottom: 1px solid var(--border);
+}
+
+.panel label {
+  font-weight: 600;
+}
+
+.row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+input,
+textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+}
+
+textarea {
+  resize: none;
+  max-height: 200px;
+  field-sizing: content;
+}
+
+.hint {
+  margin: 4px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.error {
+  color: var(--danger);
+}
+
+/* Verlauf */
+
+#chat {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+#chat > * {
+  flex: none;
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
+}
+
+#welcome {
+  margin-block: auto;
+  text-align: center;
+}
+
+#welcome h1 {
+  margin: 0 0 4px;
+  font-size: 24px;
+}
+
+.message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.message.user {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.agent-label {
+  display: block;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tool,
+.note {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.tool::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.tool[data-status="running"]::before {
+  animation: pulse 1s ease-in-out infinite alternate;
+}
+
+.note.error {
+  color: var(--danger);
+}
+
+.plan {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.plan[data-status="open"] {
+  border-color: var(--accent);
+}
+
+.plan .status {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.plan ul {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan summary {
+  padding: 3px 0;
+  cursor: pointer;
+}
+
+.plan details p {
+  margin: 4px 0 8px 16px;
+  color: var(--muted);
+}
+
+/* Agenten */
+
+#agents {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.agent-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.agent-chip select {
+  max-width: 190px;
+  padding: 3px 4px;
+}
+
+.agent-chip button {
+  padding: 2px 7px;
+  border: 0;
+}
+
+.plus {
+  padding: 3px 11px;
+  font-size: 17px;
+}
+
+#composer {
+  border-top: 1px solid var(--border);
+}
+
+/* Git-Panel */
+
+#git-panel {
+  flex: none;
+  width: 300px;
+  padding: 12px;
+  overflow-y: auto;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+
+#git-panel .hint,
+#git-panel .path {
+  overflow-wrap: anywhere;
+}
+
+.git-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.git-section textarea {
+  flex: none;
+}
+
+.git-title {
+  font-weight: 600;
+}
+
+.git-files {
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-size: 13px;
+}
+
+.git-files li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.git-files .path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-files .hint {
+  flex: none;
+  margin: 0;
+}
+
+@keyframes pulse {
+  to {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool::before {
+    animation: none !important;
+  }
+}

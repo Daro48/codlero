@@ -1,0 +1,57 @@
+export type Model = { id: string; name: string; params: { id: string; value: string }[] };
+
+/** `id` ist "a1", "a2", … und bleibt im Verlauf gültig, auch wenn der Agent entfernt wird. */
+export type Agent = { id: string; model: Model };
+
+export type Task = { agent: string; title: string; instructions: string };
+
+export type PlanEntry = {
+  kind: "plan";
+  id: string;
+  goal: string;
+  tasks: Task[];
+  status: "open" | "running" | "done" | "interrupted" | "discarded";
+};
+
+export type ToolCall = { callId: string; name: string; status: string };
+
+export type Entry =
+  | { kind: "user"; text: string }
+  | { kind: "text"; agent: string; text: string }
+  | { kind: "tools"; agent: string; calls: ToolCall[] }
+  | { kind: "note"; text: string; error?: boolean }
+  | PlanEntry;
+
+export type Chat = {
+  id: string;
+  title: string;
+  projectPath: string;
+  projectName: string;
+  updatedAt: number;
+  agents: Agent[];
+  entries: Entry[];
+  /** Kennung beim SDK, um die Unterhaltung nach einem Neustart fortzusetzen. */
+  leadSession: string | null;
+  /** Ergebnisse der letzten Teamrunde, die der Koordinator noch nicht kennt. */
+  leadContext: string;
+};
+
+export type ChatSummary = Pick<Chat, "id" | "title" | "projectName" | "updatedAt">;
+
+export type Outcome = {
+  agentId: string;
+  status: "merged" | "unchanged" | "conflict" | "kept" | "failed";
+  branch: string;
+  files: string[];
+  message: string | null;
+};
+
+export type AgentEvent =
+  | { type: "started"; agent: string }
+  | { type: "session"; agent: string; sessionId: string }
+  | { type: "text"; agent: string; text: string }
+  | { type: "tool"; agent: string; callId: string; name: string; status: string }
+  | { type: "note"; agent: string; text: string }
+  | { type: "done"; agent: string; status: string; message?: string; tokens?: number }
+  | { type: "error"; agent: string; kind: string; message: string }
+  | { type: "exited" };

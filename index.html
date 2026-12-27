@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <title>codlero</title>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+
+  <body>
+    <aside>
+      <strong class="brand">codlero</strong>
+      <button id="new-chat" type="button">Neuer Chat</button>
+      <ul id="chat-list" aria-label="Chats"></ul>
+      <p id="save-error" class="hint error" role="alert"></p>
+    </aside>
+
+    <div class="workspace">
+      <header>
+        <button id="project-button" type="button" class="project">Projektordner wählen</button>
+        <span class="spacer"></span>
+        <button id="git-button" type="button" title="Committen und zu GitHub oder GitLab pushen">Git</button>
+        <button id="key-button" type="button" class="quiet">API-Schlüssel</button>
+      </header>
+
+      <form id="key-panel" class="panel" hidden>
+        <label for="key-input">Cursor-API-Schlüssel</label>
+        <p class="hint">
+          Er wird bei Cursor geprüft und in der Windows-Anmeldeinformationsverwaltung gespeichert.
+          <button id="key-link" type="button" class="link">Schlüssel erstellen</button>
+        </p>
+        <div class="row">
+          <input id="key-input" type="password" autocomplete="off" spellcheck="false" />
+          <button id="key-save" type="submit" class="primary">Speichern</button>
+          <button id="key-delete" type="button" class="quiet">Löschen</button>
+        </div>
+        <p id="key-status" class="hint" role="status"></p>
+      </form>
+
+      <main id="chat">
+        <div id="welcome">
+          <h1>Was soll gebaut werden?</h1>
+          <p>Wähle einen Projektordner und beschreibe, was du vorhast.</p>
+          <p class="hint">
+            Mit + holst du weitere Agenten dazu. Ein Team macht zuerst einen Plan, den du bestätigst.
+            Danach ändern Agenten Dateien und führen Befehle aus, ohne zu fragen. Ein einzelner Agent
+            legt sofort los.
+          </p>
+        </div>
+      </main>
+
+      <form id="composer">
+        <div id="agents"></div>
+        <div class="row">
+          <textarea
+            id="message"
+            rows="2"
+            aria-label="Nachricht"
+            placeholder="Nachricht (Enter sendet, Umschalt+Enter macht eine neue Zeile)"
+          ></textarea>
+          <button id="send" type="submit" class="primary">Senden</button>
+          <button id="cancel" type="button" class="danger" hidden>Abbrechen</button>
+        </div>
+      </form>
+    </div>
+
+    <section id="git-panel" aria-label="Git" hidden></section>
+  </body>
+</html>
