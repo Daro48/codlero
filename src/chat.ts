@@ -19,9 +19,20 @@ export function newChat(from?: Pick<Chat, "projectPath" | "projectName" | "agent
   };
 }
 
+/** Ohne Text besteht die Nachricht nur aus Bildern. */
 export function titleFrom(text: string): string {
-  const line = text.trim().split("\n")[0];
+  const line = text.trim().split("\n")[0] || "Bild";
   return line.length > 48 ? `${line.slice(0, 47).trimEnd()}…` : line;
+}
+
+/** Windows unterscheidet in Pfaden weder Groß- und Kleinschreibung noch die Richtung der Schrägstriche. */
+export function samePath(a: string, b: string): boolean {
+  const normal = (path: string) => {
+    const windows = /^([a-z]:|\\\\)/i.test(path);
+    const plain = windows ? path.replaceAll("/", "\\").toLowerCase() : path;
+    return plain.replace(/(?<=.)[\\/]+$/, "");
+  };
+  return normal(a) === normal(b);
 }
 
 export function addAgent(agents: Agent[]): Agent[] {
@@ -76,6 +87,39 @@ export function stopTools(entries: Entry[], agent?: string): Entry[] {
     if (open.length) changed.push(entry);
   }
   return changed;
+}
+
+// --- Bilder ---
+
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+export const MAX_IMAGES = 5;
+export const MAX_IMAGE_EDGE = 2000;
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+/** Wählt aus neuen Dateien die aus, die noch in die Nachricht passen, und erklärt, was fehlt. */
+export function pickImages<T extends { name: string; type: string }>(files: T[], present: number) {
+  const images = files.filter(({ type }) => IMAGE_TYPES.includes(type));
+  const accepted = images.slice(0, Math.max(0, MAX_IMAGES - present));
+  const hints: string[] = [];
+  const wrong = files.filter((file) => !images.includes(file)).map(({ name }) => `„${name}“`);
+  if (wrong.length) hints.push(`${wrong.join(", ")} geht nicht. Erlaubt sind Bilder als PNG, JPEG, WebP oder GIF.`);
+  if (accepted.length < images.length) hints.push(`Mehr als ${MAX_IMAGES} Bilder pro Nachricht gehen nicht.`);
+  return { accepted, hint: hints.join(" ") };
+}
+
+/** Erkennt das Format am Anfang der Base64-Daten, denn die Dateiendung stimmt nicht immer. */
+export function imageTypeOf(data: string): string | null {
+  if (data.startsWith("iVBORw0KGgo")) return "image/png";
+  if (data.startsWith("/9j/")) return "image/jpeg";
+  if (data.startsWith("R0lGOD")) return "image/gif";
+  return data.startsWith("UklGR") ? "image/webp" : null;
+}
+
+/** Größe, auf die ein Bild verkleinert wird. `null` heißt, es passt schon. */
+export function shrunkSize(width: number, height: number): { width: number; height: number } | null {
+  const scale = MAX_IMAGE_EDGE / Math.max(width, height);
+  if (scale >= 1) return null;
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
 /** Wurde die App mitten in der Arbeit geschlossen, ist nach dem Laden nichts davon mehr aktiv. */

@@ -1,0 +1,152 @@
+/* Bilder im Chat: Vorschau am Eingabefeld, im Verlauf, groß im Dialog und die Markierung beim Hineinziehen. */
+
+.image-previews,
+.image-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.image-previews {
+  max-height: 30vh;
+  padding: 10px 14px 2px;
+  overflow-y: auto;
+}
+
+.image-hint {
+  margin: 0;
+  padding: 8px 14px 0;
+  overflow-wrap: anywhere;
+}
+
+* + .image-gallery {
+  margin-top: 8px;
+}
+
+.image-slot {
+  position: relative;
+  flex: none;
+  width: 72px;
+  height: 72px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.image-gallery .image-slot {
+  width: 128px;
+  height: 96px;
+}
+
+.image-loading,
+.image-missing {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.image-loading {
+  height: 72px;
+}
+
+.image-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  cursor: zoom-in;
+}
+
+.image-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.image-remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--text);
+  line-height: 1;
+}
+
+.image-remove:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.composer-bar > .image-add {
+  min-width: 0;
+  padding: 8px;
+}
+
+/* Hineinziehen */
+
+.image-area {
+  position: relative;
+}
+
+.image-drop {
+  position: absolute;
+  inset: 0;
+  /* Über der Kopfzeile, die selbst über den Bereichen rechts liegt. */
+  z-index: 22;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--blue);
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  color: var(--blue);
+  font-size: 17px;
+  font-weight: 600;
+  /* Sonst würde die Markierung selbst zum Ziel und flackern. */
+  pointer-events: none;
+}
+
+/* Große Ansicht */
+
+.image-dialog {
+  max-width: 94vw;
+  max-height: 94vh;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface);
+  cursor: zoom-out;
+}
+
+.image-dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+.image-dialog img {
+  display: block;
+  max-width: 94vw;
+  max-height: 94vh;
+  border-radius: 8px;
+}
+
+.image-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  font-size: 19px;
+}

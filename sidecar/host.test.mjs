@@ -114,6 +114,21 @@ test("zeigt das Endergebnis, wenn kein Text gestreamt wurde", async () => {
   assert.equal(events.find((e) => e.type === "text").text, "Fertig");
 });
 
+test("schickt Bilder mit und ohne Bilder nur den Text", async () => {
+  const sent = [];
+  const { host } = setup({
+    onSend: (message) => {
+      sent.push(message);
+      return finished();
+    },
+  });
+  const images = [{ data: "iVBORw0KGgo=", mimeType: "image/png" }];
+  await host.handle(command({ images }));
+  await host.handle(command({ images: [] }));
+  await host.handle(command());
+  assert.deepEqual(sent, [{ text: "Hallo", images }, "Hallo", "Hallo"]);
+});
+
 test("behält den Agenten für Folgefragen", async () => {
   const { host, log } = setup({ onSend: finished });
   await host.handle(command());

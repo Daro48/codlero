@@ -5,6 +5,7 @@ import { describeError } from "./errors.mjs";
  * @typedef {{ id: string, params?: { id: string, value: string }[] }} Model
  * @typedef {{
  *   agent: string, cwd: string, apiKey: string, model: Model, text: string,
+ *   images?: { data: string, mimeType: string }[],
  *   resumeId?: string | null, readOnly?: boolean, once?: boolean,
  * }} SendCommand
  * @typedef {{ agent: any, cwd: string, config: string }} Session
@@ -85,7 +86,8 @@ export function createHost({ sdk, emit }) {
       if (turn.cancelled) return { type: "done", agent: key, status: "cancelled" };
 
       let streamedText = false;
-      const run = await session.agent.send(command.text, {
+      const { text, images } = command;
+      const run = await session.agent.send(images?.length ? { text, images } : text, {
         /** @param {{ update: any }} args */
         onDelta: ({ update }) => {
           if (update.type === "text-delta" && update.text) {
