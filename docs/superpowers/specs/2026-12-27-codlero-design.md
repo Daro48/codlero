@@ -48,6 +48,10 @@ Ein Panel zeigt links den Ordnerbaum und rechts den Inhalt einer Datei mit Zeile
 
 Strg+Ö öffnet und schließt das Terminal. Rechtsklick fügt ein, die Pfeiltasten blättern in der Historie. Pro Projekt läuft eine PowerShell-Sitzung im Projektordner, sie endet mit der App.
 
+## Aussehen und Größen
+
+Die Oberfläche ist immer hell: Weiß ist die Hauptfarbe, Rot die zweite (Hauptknöpfe, aktive Bereiche), Blau bleibt dezent (Fokus, Links, Auswahl, laufende Arbeit). Chatliste, Terminal, Dateien, Ordnerbaum und Git lassen sich an ihrer Kante größer und kleiner ziehen, mit der Tastatur per Pfeiltasten. Ein Doppelklick auf den Griff setzt die Größe zurück. Die Größen bleiben gespeichert.
+
 ## Sicherheit
 
 - Der API-Schlüssel liegt in der Windows-Anmeldeinformationsverwaltung. Die Oberfläche kann ihn nicht auslesen, an Node geht er nur über stdin.

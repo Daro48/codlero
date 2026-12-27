@@ -1,21 +1,24 @@
+/* Weiß ist die Hauptfarbe, Rot die zweite. Blau bleibt dezent: Fokus, Links, Auswahl und laufende Arbeit. */
 :root {
-  color-scheme: light dark;
-  --bg: light-dark(#f5f6f6, #17191c);
-  --surface: light-dark(#ffffff, #1f2225);
-  --border: light-dark(#dcdfe0, #34383d);
-  --text: light-dark(#1b1d20, #e8eaec);
-  --muted: light-dark(#5a6067, #a3a9b0);
-  --accent: light-dark(#0f766e, #2dd4bf);
-  --on-accent: light-dark(#ffffff, #06211e);
-  --danger: light-dark(#b42318, #ff8a7a);
-  --warning: light-dark(#8a5300, #f0b95a);
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --border: #dfe2e8;
+  --text: #1a1c21;
+  --muted: #5b616b;
+  --accent: #c8102e;
+  --on-accent: #ffffff;
+  --blue: #2457b5;
+  --danger: #a3161f;
+  --warning: #8a5300;
 
   /* Abgeleitete Flächen */
-  --hover: light-dark(#eceeee, #2a2e32);
-  --field-border: light-dark(#8b9298, #6b727a);
-  --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--surface));
-  --danger-soft: color-mix(in srgb, var(--danger) 9%, var(--surface));
-  --code-bg: light-dark(#eef0f0, #121416);
+  --hover: #f2f4f8;
+  --field-border: #8b919c;
+  --accent-soft: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  --blue-soft: color-mix(in srgb, var(--blue) 9%, var(--surface));
+  --danger-soft: color-mix(in srgb, var(--danger) 7%, var(--surface));
+  --code-bg: #f5f7fb;
 
   --radius-small: 6px;
   --radius: 8px;
@@ -104,7 +107,7 @@ textarea:where(:not(.xterm-helper-textarea)) {
 }
 
 :focus-visible:where(:not(.xterm-helper-textarea)) {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--blue);
   outline-offset: 1px;
 }
 
@@ -149,7 +152,7 @@ textarea:where(:not(.xterm-helper-textarea)) {
   border: 0;
   border-radius: 2px;
   background: none;
-  color: var(--accent);
+  color: var(--blue);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -182,8 +185,9 @@ textarea:where(:not(.xterm-helper-textarea)) {
 /* Seitenleiste */
 
 #sidebar {
+  position: relative;
   flex: none;
-  width: 240px;
+  width: clamp(150px, var(--size, 240px), min(360px, 32vw));
   padding: 0 10px 10px;
   display: flex;
   flex-direction: column;
@@ -197,6 +201,7 @@ textarea:where(:not(.xterm-helper-textarea)) {
   height: var(--topbar-height);
   margin-bottom: -10px;
   padding-inline: 8px;
+  color: var(--accent);
   font-size: 17px;
   line-height: var(--topbar-height);
   letter-spacing: -0.01em;
@@ -232,7 +237,7 @@ textarea:where(:not(.xterm-helper-textarea)) {
 }
 
 #chat-list li.active {
-  background: var(--accent-soft);
+  background: var(--blue-soft);
 }
 
 #chat-list li.active::before {
@@ -279,7 +284,7 @@ textarea:where(:not(.xterm-helper-textarea)) {
   height: 8px;
   margin-right: 7px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--blue);
   animation: pulse 1s ease-in-out infinite alternate;
 }
 
@@ -314,7 +319,7 @@ li:hover .chat-delete,
 
 .workspace {
   flex: 1;
-  min-width: 0;
+  min-width: 320px;
   display: flex;
   flex-direction: column;
 }
@@ -396,7 +401,7 @@ li:hover .chat-delete,
 
 #chat {
   flex: 1;
-  min-height: 0;
+  min-height: 80px;
   padding: 24px 10px;
   display: flex;
   flex-direction: column;
@@ -461,8 +466,8 @@ li:hover .chat-delete,
 
 .steps li.done::before {
   content: "✓";
-  border-color: var(--accent);
-  background: var(--accent);
+  border-color: var(--blue);
+  background: var(--blue);
   color: var(--on-accent);
 }
 
@@ -498,13 +503,13 @@ li:hover .chat-delete,
   margin-inline: auto max(0px, (100% - var(--column)) / 2);
   padding: 9px 14px;
   border-radius: var(--radius-large) var(--radius-large) 4px var(--radius-large);
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  background: var(--blue-soft);
 }
 
 .agent-label {
   display: block;
   margin-bottom: 2px;
-  color: var(--accent);
+  color: var(--blue);
   font-size: 13px;
   font-weight: 600;
 }
@@ -601,8 +606,8 @@ code {
 }
 
 .tool[data-status="running"]::before {
-  border-color: var(--accent);
-  background: var(--accent);
+  border-color: var(--blue);
+  background: var(--blue);
   animation: pulse 1s ease-in-out infinite alternate;
 }
 
@@ -625,10 +630,13 @@ code {
   box-shadow: var(--shadow);
 }
 
-.plan[data-status="open"],
+.plan[data-status="open"] {
+  --state: var(--accent);
+}
+
 .plan[data-status="running"],
 .plan[data-status="done"] {
-  --state: var(--accent);
+  --state: var(--blue);
 }
 
 .plan[data-status="interrupted"] {
@@ -729,8 +737,8 @@ code {
 
 /* Der Rahmen der ganzen Fläche zeigt den Fokus des Textfelds. */
 .composer-box:has(#message:focus) {
-  border-color: var(--accent);
-  outline: 1px solid var(--accent);
+  border-color: var(--blue);
+  outline: 1px solid var(--blue);
 }
 
 #message {
@@ -825,9 +833,11 @@ code {
 /* Bereiche für Terminal, Dateien und Git. Der Inhalt bringt sein eigenes Aussehen mit. */
 
 #terminal-panel {
-  flex: none;
-  height: min(280px, 50vh);
+  position: relative;
+  flex: 0 1 auto;
+  height: clamp(100px, var(--size, min(280px, 50vh)), 80vh);
   min-width: 0;
+  min-height: 100px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -836,10 +846,11 @@ code {
   background: var(--surface);
 }
 
+/* Dürfen schrumpfen, damit der Verlauf beim Ziehen und in kleinen Fenstern Platz behält. */
 #files-panel,
 #git-panel {
-  flex: none;
-  min-width: 0;
+  position: relative;
+  flex: 0 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -850,11 +861,78 @@ code {
 }
 
 #files-panel {
-  width: min(55vw, 760px);
+  width: var(--size, min(55vw, 760px));
+  min-width: 300px;
 }
 
 #git-panel {
-  width: 320px;
+  width: var(--size, 320px);
+  min-width: 260px;
+}
+
+/* Griffe zum Ziehen. Sie liegen innen an der Kante, weil die Bereiche ihren Rand abschneiden. */
+
+/* Die gezogene Größe gilt nur für den Bereich selbst, nicht für Bereiche darin. */
+@property --size {
+  syntax: "*";
+  inherits: false;
+}
+
+.resizer {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+}
+
+.resizer-left,
+.resizer-right {
+  inset-block: 0;
+  width: 7px;
+  cursor: col-resize;
+}
+
+.resizer-left {
+  left: 0;
+}
+
+.resizer-right {
+  right: 0;
+}
+
+.resizer-top {
+  inset: 0 0 auto;
+  height: 7px;
+  cursor: row-resize;
+}
+
+.resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 3px;
+  height: 32px;
+  margin: auto;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+  transition: background-color 120ms;
+}
+
+.resizer-top::after {
+  width: 32px;
+  height: 3px;
+}
+
+.resizer:hover,
+.resizer:active {
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+}
+
+.resizer:is(:hover, :active, :focus-visible)::after {
+  background: var(--blue);
+}
+
+.resizer:focus-visible {
+  outline-offset: -2px;
 }
 
 /* Git-Panel */
@@ -966,7 +1044,8 @@ code {
     position: fixed;
     inset: var(--topbar-height) 0 0 auto;
     z-index: 20;
-    width: max(55vw, min(640px, 100vw - 32px));
+    width: var(--size, max(55vw, min(640px, 100vw - 32px)));
+    max-width: calc(100vw - 32px);
     border-top: 1px solid var(--border);
     box-shadow: var(--shadow-overlay);
   }
@@ -977,12 +1056,13 @@ code {
     position: fixed;
     inset: var(--topbar-height) 0 0 auto;
     z-index: 20;
+    max-width: calc(100vw - 32px);
     border-top: 1px solid var(--border);
     box-shadow: var(--shadow-overlay);
   }
 
   #sidebar {
-    width: 176px;
+    width: clamp(150px, var(--size, 176px), 32vw);
   }
 
   #chat {
@@ -996,7 +1076,7 @@ code {
 
 @media (max-height: 560px) {
   #terminal-panel {
-    height: 34vh;
+    height: clamp(100px, var(--size, 34vh), 80vh);
   }
 
   #chat {

@@ -9,6 +9,7 @@ import { createFilesPanel } from "./files.ts";
 import { createGitPanel } from "./git-panel.ts";
 import { createTerminalPanel } from "./terminal.ts";
 import { followPanel, setupSidebar } from "./ui-layout.ts";
+import { createResizer } from "./ui-resize.ts";
 import { type PlanActions, make, renderEntry } from "./view.ts";
 
 type Project = { path: string; name: string; isEmpty: boolean };
@@ -679,7 +680,12 @@ followPanel(terminalRoot, terminalButton, "aria-pressed");
 followPanel(filesRoot, filesButton, "aria-pressed");
 followPanel(gitRoot, gitButton, "aria-pressed");
 followPanel(keyPanel, keyButton, "aria-expanded");
-setupSidebar(element("sidebar"), element("sidebar-button"));
+const sidebar = element("sidebar");
+setupSidebar(sidebar, element("sidebar-button"));
+sidebar.append(createResizer(sidebar, { edge: "right", name: "sidebar", label: "Breite der Chatliste" }));
+terminalRoot.append(createResizer(terminalRoot, { edge: "top", name: "terminal", label: "Höhe des Terminals" }));
+filesRoot.append(createResizer(filesRoot, { edge: "left", name: "files", label: "Breite der Dateien" }));
+gitRoot.append(createResizer(gitRoot, { edge: "left", name: "git", label: "Breite von Git" }));
 window.addEventListener("focus", () => {
   void gitPanel.refresh();
   filesPanel.refresh();

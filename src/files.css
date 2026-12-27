@@ -47,10 +47,17 @@
 
 .files-side {
   flex: none;
-  width: 220px;
+  width: clamp(120px, var(--size, 220px), 70%);
   min-height: 0;
   overflow: auto;
   border-right: 1px solid var(--border);
+}
+
+/* Der Griff liegt hier zwischen den Bereichen, weil der Baum selbst scrollt. */
+.files-body > .resizer {
+  position: relative;
+  flex: none;
+  margin-right: -7px;
 }
 
 .files-tree {
@@ -85,7 +92,7 @@
 }
 
 .files-row:hover {
-  background: var(--bg);
+  background: var(--hover);
 }
 
 .files-row:focus-visible {
@@ -93,7 +100,7 @@
 }
 
 .files-row[aria-selected="true"] {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: var(--blue-soft);
 }
 
 .files-heavy {
@@ -184,6 +191,10 @@
 @container (max-width: 520px) {
   .files-body {
     flex-direction: column;
+  }
+
+  .files-body > .resizer {
+    display: none;
   }
 
   .files-side {

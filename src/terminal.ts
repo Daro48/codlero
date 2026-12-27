@@ -62,20 +62,21 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
 
   // --- Farben ---
 
-  /** xterm.js versteht weder Variablen noch light-dark(), der Browser rechnet sie deshalb vorher aus. */
+  /** xterm.js versteht keine CSS-Variablen, der Browser rechnet sie deshalb vorher aus. */
   function color(name: string): string {
     probe.style.color = `var(--${name})`;
     return getComputedStyle(probe).color;
   }
 
   function theme(): ITheme {
-    const [bg, text, muted, accent, border, danger] = ["bg", "text", "muted", "accent", "border", "danger"].map(color);
+    const names = ["bg", "text", "muted", "accent", "blue", "border", "danger"];
+    const [bg, text, muted, accent, blue, border, danger] = names.map(color);
     return {
       background: bg,
       foreground: text,
       cursor: accent,
       cursorAccent: bg,
-      selectionBackground: accent.replace("rgb(", "rgba(").replace(")", ", 0.3)"),
+      selectionBackground: blue.replace("rgb(", "rgba(").replace(")", ", 0.25)"),
       red: danger,
       brightRed: danger,
       brightBlack: muted,
@@ -330,9 +331,6 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   );
 
   new ResizeObserver(resize).observe(body);
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-    for (const { term } of sessions.values()) term.options.theme = theme();
-  });
 
   return { refresh, toggle };
 }

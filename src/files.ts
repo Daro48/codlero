@@ -13,6 +13,7 @@ import {
   lineNumbers,
   visibleRows,
 } from "./files-tree.ts";
+import { createResizer } from "./ui-resize.ts";
 import { button, make } from "./view.ts";
 
 type FileContent = { text: string | null; size: number; reason: string | null };
@@ -62,7 +63,7 @@ export function createFilesPanel(
   viewer.append(fileBar, fileNote, scroller);
 
   const body = make("div", "files-body");
-  body.append(side, viewer);
+  body.append(side, createResizer(side, { edge: "right", name: "tree", label: "Breite des Ordnerbaums" }), viewer);
   const noProject = make("p", "hint files-note", "Wähle zuerst einen Projektordner.");
   const panel = make("div", "files-panel");
   panel.append(head, noProject, body);
