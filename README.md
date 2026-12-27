@@ -20,6 +20,25 @@ Bauen und ein Symbol auf den Desktop legen geht auch in einem Schritt. codlero m
 npm run desktop
 ```
 
+## Aus dem Terminal öffnen
+
+`npm run desktop` richtet auch den Befehl `codlero` ein. In einem neu geöffneten Terminal öffnet er die App mit einem Projekt:
+
+```powershell
+cd D:\STUDIUM\mein-projekt
+codlero .
+```
+
+Statt des Punkts geht auch jeder andere Ordner, zum Beispiel `codlero "..\Mein Projekt"`. Läuft die App schon, kommt ihr Fenster nach vorn und wechselt zum Projekt. Ohne Ordner kommt nur das Fenster nach vorn. In Programmen mit eingebautem Terminal wie VS Code kennt erst ein Neustart des Programms den Befehl.
+
+Zum Entfernen diesen Ordner löschen:
+
+```powershell
+Remove-Item "$env:LOCALAPPDATA\codlero\bin" -Recurse
+```
+
+Danach in den Windows-Einstellungen unter „Umgebungsvariablen für dieses Konto bearbeiten“ den Eintrag `codlero\bin` aus `Path` nehmen. `npm run desktop` richtet beides wieder ein.
+
 ## Entwickeln
 
 ```powershell
