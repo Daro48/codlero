@@ -40,6 +40,14 @@ Jeder Chat ist eine JSON-Datei im App-Datenordner. Gespeichert wird laufend, auc
 
 Der Knopf „Git“ öffnet rechts ein Panel mit Änderungen, Commit, Push und Verlauf. Es funktioniert mit GitHub, GitLab und jedem anderen Git-Server (Remote `origin`). Die Anmeldung übernimmt der Git Credential Manager, codlero speichert keine Zugangsdaten und lehnt Adressen mit eingebettetem Token ab. Es wird nie mit `--force` gepusht. Solange Agenten im Projekt arbeiten, sind Commit und Push gesperrt.
 
+## Dateien
+
+Ein Panel zeigt links den Ordnerbaum und rechts den Inhalt einer Datei mit Zeilennummern und Syntaxfarben. Es ist nur zum Lesen da. Ordner werden erst beim Aufklappen geladen, `.git` fehlt. Ändert ein Agent die offene Datei, zeigt die Ansicht beim nächsten Auffrischen den neuen Stand. Binärdateien und Dateien über 1 MB werden nicht angezeigt. Der Zugriff ist auf den Projektordner begrenzt: Absolute Pfade, `..` und Verknüpfungen nach außen lehnt das Backend ab.
+
+## Terminal
+
+Strg+Ö öffnet und schließt das Terminal. Rechtsklick fügt ein, die Pfeiltasten blättern in der Historie. Pro Projekt läuft eine PowerShell-Sitzung im Projektordner, sie endet mit der App.
+
 ## Sicherheit
 
 - Der API-Schlüssel liegt in der Windows-Anmeldeinformationsverwaltung. Die Oberfläche kann ihn nicht auslesen, an Node geht er nur über stdin.
