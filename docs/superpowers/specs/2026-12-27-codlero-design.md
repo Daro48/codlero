@@ -32,6 +32,21 @@ Das Cursor SDK gibt es nur für TypeScript und Python, deshalb der Node-Prozess.
 
 In einem Projekt arbeitet immer nur ein Chat gleichzeitig.
 
+## Tasten
+
+- **Enter** sendet den Chat, auch wenn der Fokus auf der Seite, im Verlauf oder auf einem angeklickten Knopf liegt. Wer einen Knopf mit Tab erreicht, löst ihn mit Enter wie gewohnt aus. Umschalt+Enter macht im Nachrichtenfeld eine neue Zeile. Tippt man außerhalb eines Feldes los, landet der Text im Nachrichtenfeld.
+- **Strg+Enter** committet, solange der Fokus im Git-Panel liegt. Im Feld für die Repository-Adresse verbindet es stattdessen. Gepusht wird nie automatisch.
+
+Terminal, Dateien, Git und API-Schlüssel behalten ihre eigenen Tasten.
+
+## Bilder im Chat
+
+Bilder kommen per Strg+V, durch Hineinziehen oder über einen Knopf in die Nachricht. Sie liegen im App-Datenordner, getrennt vom Chat, und gehen auch an die Agenten eines Teams.
+
+## Start aus dem Terminal
+
+`codlero .` öffnet die App mit dem aktuellen Ordner als Projekt. Läuft die App schon, wird sie weiterverwendet.
+
 ## Gespeicherte Chats
 
 Jeder Chat ist eine JSON-Datei im App-Datenordner. Gespeichert wird laufend, auch während Agenten schreiben. Nach einem Neustart öffnet sich der letzte Chat, und Agent 1 setzt seine Unterhaltung beim SDK fort. War ein Team mitten in der Arbeit, gilt der Plan als unterbrochen, und die bisherigen Ergebnisse lassen sich übernehmen.
@@ -50,7 +65,7 @@ Strg+Ö öffnet und schließt das Terminal. Rechtsklick fügt ein, die Pfeiltast
 
 ## Aussehen und Größen
 
-Die Oberfläche ist immer hell: Weiß ist die Hauptfarbe, Rot die zweite (Hauptknöpfe, aktive Bereiche), Blau bleibt dezent (Fokus, Links, Auswahl, laufende Arbeit). Chatliste, Terminal, Dateien, Ordnerbaum und Git lassen sich an ihrer Kante größer und kleiner ziehen, mit der Tastatur per Pfeiltasten. Ein Doppelklick auf den Griff setzt die Größe zurück. Die Größen bleiben gespeichert.
+Die Oberfläche ist immer hell: Weiß ist die Hauptfarbe, Rot die zweite (Hauptknöpfe, aktive Bereiche), Blau bleibt dezent (Fokus, Links, Auswahl, laufende Arbeit). Chatliste, Terminal, Dateien, Ordnerbaum und Git lassen sich an ihrer Kante größer und kleiner ziehen, mit der Tastatur per Pfeiltasten. Ein Doppelklick auf den Griff setzt die Größe zurück. Die Größen bleiben gespeichert. Hintergrundbild und App-Symbol sind in Weiß, Rot und Blau gehalten.
 
 ## Sicherheit
 
