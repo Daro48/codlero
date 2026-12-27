@@ -1,0 +1,156 @@
+<!--
+  Hintergrundbild von codlero: Zwei geschweifte Klammern aus parallelen Strängen umschließen den Chat.
+  Jeder Strang ist ein Agent, an der Spitze laufen alle in einem Knoten zusammen.
+  Das Bild hat keine feste Größe. Beide Hälften hängen an ihrem Rand und passen sich dem Platz an,
+  dadurch verzerrt nichts und die Mitte bleibt in jeder Fensterform frei.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+  <defs>
+    <radialGradient id="glow-red">
+      <stop offset="0" stop-color="#c8102e" stop-opacity=".09" />
+      <stop offset="1" stop-color="#c8102e" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glow-blue">
+      <stop offset="0" stop-color="#2457b5" stop-opacity=".09" />
+      <stop offset="1" stop-color="#2457b5" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="fade">
+      <stop offset="0" stop-color="#fff" />
+      <stop offset="1" stop-color="#fff" stop-opacity="0" />
+    </linearGradient>
+    <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="10" r="1.1" fill="#aab2c0" />
+    </pattern>
+    <mask id="edge">
+      <rect y="-900" width="330" height="2440" fill="url(#fade)" />
+    </mask>
+
+    <!-- Die Stränge einer Klammer ohne ihre Enden, von außen nach innen. -->
+    <g id="brace" fill="none" stroke-width="2">
+      <g stroke="#b4bccb">
+        <path d="M58 320C104 320 132 286 132 226V160A90 90 0 0 1 222 70" />
+        <path d="M58 320C104 320 158 286 158 226V160A64 64 0 0 1 222 96" />
+        <path d="M58 320C104 320 184 286 184 226V160A38 38 0 0 1 222 122" />
+        <path d="M58 320C104 320 132 354 132 414V480A90 90 0 0 0 222 570" />
+        <path d="M58 320C104 320 158 354 158 414V480A64 64 0 0 0 222 544" />
+        <path d="M58 320C104 320 184 354 184 414V480A38 38 0 0 0 222 518" />
+      </g>
+      <g stroke="#c8102e" stroke-width="3.5">
+        <path d="M58 320C104 320 145 286 145 226V160A77 77 0 0 1 222 83" />
+        <path d="M58 320C104 320 145 354 145 414V480A77 77 0 0 0 222 557" />
+      </g>
+      <g stroke="#2457b5">
+        <path d="M58 320C104 320 171 286 171 226V160A51 51 0 0 1 222 109" />
+        <path d="M58 320C104 320 171 354 171 414V480A51 51 0 0 0 222 531" />
+      </g>
+    </g>
+  </defs>
+
+  <ellipse cx="0" cy="12%" rx="34%" ry="62%" fill="url(#glow-red)" />
+  <ellipse cx="100%" cy="90%" rx="34%" ry="62%" fill="url(#glow-blue)" />
+
+  <!-- Linke Klammer -->
+  <svg width="50%" height="100%" viewBox="0 0 400 640" preserveAspectRatio="xMinYMid meet" overflow="visible">
+    <rect y="-900" width="330" height="2440" fill="url(#dots)" mask="url(#edge)" />
+    <use href="#brace" />
+
+    <!-- Enden der Stränge -->
+    <g fill="none" stroke-width="2">
+      <path d="M222 70H246L286 30M222 96H268M222 122H238M222 570H252L282 600M222 544H300M222 518H246" stroke="#b4bccb" />
+      <path d="M222 83H316M222 557H262" stroke="#c8102e" stroke-width="3.5" />
+      <path d="M222 109H330L352 131M222 531H338L356 513" stroke="#2457b5" />
+      <!-- Zuläufe vom Rand -->
+      <path d="M-10 128H44L132 216M-10 60H62L88 86M-10 452H34L74 412H94L132 374" stroke="#b4bccb" />
+      <path d="M-10 320H58" stroke="#c8102e" stroke-width="3.5" />
+      <path d="M-10 214H40L66 240" stroke="#2457b5" />
+    </g>
+
+    <!-- Knoten -->
+    <g fill="#fff" stroke-width="3">
+      <g stroke="#9aa4b5">
+        <circle cx="290" cy="26" r="6" />
+        <circle cx="286" cy="604" r="6" />
+        <circle cx="274" cy="96" r="6" />
+        <circle cx="244" cy="122" r="6" />
+        <circle cx="306" cy="544" r="6" />
+        <circle cx="252" cy="518" r="6" />
+        <circle cx="93" cy="91" r="7" />
+      </g>
+      <g stroke="#c8102e">
+        <circle cx="325" cy="83" r="9" />
+        <circle cx="271" cy="557" r="9" />
+      </g>
+      <g stroke="#2457b5">
+        <circle cx="357" cy="136" r="7" />
+        <circle cx="361" cy="508" r="7" />
+        <circle cx="71" cy="245" r="7" />
+      </g>
+    </g>
+    <circle cx="58" cy="320" r="25" fill="#c8102e" fill-opacity=".12" />
+    <circle cx="58" cy="320" r="15" fill="#fff" stroke="#c8102e" stroke-width="4.5" />
+    <circle cx="58" cy="320" r="5.5" fill="#c8102e" />
+
+    <!-- Codekarte -->
+    <path d="M70 512V480L132 418" fill="none" stroke="#b4bccb" stroke-width="2" />
+    <rect x="22" y="512" width="98" height="84" rx="10" fill="#fff" stroke="#b4bccb" stroke-width="2" />
+    <g fill="none" stroke-width="5" stroke-linecap="round">
+      <path d="M36 530H52M46 558H60M36 582H48" stroke="#c8102e" />
+      <path d="M62 530H92M70 558H84M46 544H76" stroke="#c9cfda" />
+      <path d="M86 544H100M46 570H72" stroke="#2457b5" />
+    </g>
+  </svg>
+
+  <!-- Rechte Klammer, gespiegelt gezeichnet -->
+  <svg x="50%" width="50%" height="100%" viewBox="-400 0 400 640" preserveAspectRatio="xMaxYMid meet" overflow="visible">
+    <g transform="scale(-1 1)">
+      <rect y="-900" width="330" height="2440" fill="url(#dots)" mask="url(#edge)" />
+      <use href="#brace" />
+
+      <!-- Enden der Stränge -->
+      <g fill="none" stroke-width="2">
+        <path d="M222 70H300M222 96H246M222 122H282L300 140M222 570H286M222 544H244M222 518H306L336 488" stroke="#b4bccb" />
+        <path d="M222 83H258M222 557H330" stroke="#c8102e" stroke-width="3.5" />
+        <path d="M222 109H270M222 531H276" stroke="#2457b5" />
+        <!-- Zuläufe vom Rand -->
+        <path d="M-10 512H44L132 424M-10 582H58L84 556M-10 236H36L62 262" stroke="#b4bccb" />
+        <path d="M-10 320H58" stroke="#2457b5" stroke-width="3.5" />
+        <path d="M-10 428H36L62 402" stroke="#c8102e" />
+      </g>
+
+      <!-- Knoten -->
+      <g fill="#fff" stroke-width="3">
+        <g stroke="#9aa4b5">
+          <circle cx="340" cy="484" r="6" />
+          <circle cx="67" cy="267" r="7" />
+          <circle cx="306" cy="70" r="6" />
+          <circle cx="252" cy="96" r="6" />
+          <circle cx="304" cy="144" r="6" />
+          <circle cx="292" cy="570" r="6" />
+          <circle cx="250" cy="544" r="6" />
+          <circle cx="89" cy="551" r="7" />
+        </g>
+        <g stroke="#c8102e">
+          <circle cx="267" cy="83" r="9" />
+          <circle cx="339" cy="557" r="9" />
+          <circle cx="67" cy="397" r="7" />
+        </g>
+        <g stroke="#2457b5">
+          <circle cx="277" cy="109" r="7" />
+          <circle cx="283" cy="531" r="7" />
+        </g>
+      </g>
+      <circle cx="58" cy="320" r="25" fill="#2457b5" fill-opacity=".12" />
+      <circle cx="58" cy="320" r="15" fill="#fff" stroke="#2457b5" stroke-width="4.5" />
+      <circle cx="58" cy="320" r="5.5" fill="#2457b5" />
+      <path d="M70 128V160L132 222" fill="none" stroke="#b4bccb" stroke-width="2" />
+    </g>
+
+    <!-- Codekarte, nicht gespiegelt, damit die Zeilen links beginnen -->
+    <rect x="-120" y="44" width="98" height="84" rx="10" fill="#fff" stroke="#b4bccb" stroke-width="2" />
+    <g fill="none" stroke-width="5" stroke-linecap="round">
+      <path d="M-106 62H-86M-96 90H-72M-106 114H-94" stroke="#2457b5" />
+      <path d="M-76 62H-50M-96 76H-82M-62 90H-46" stroke="#c9cfda" />
+      <path d="M-72 76H-42M-96 102H-76" stroke="#c8102e" />
+    </g>
+  </svg>
+</svg>

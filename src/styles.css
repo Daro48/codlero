@@ -410,6 +410,37 @@ li:hover .chat-delete,
   scrollbar-width: thin;
   /* Beidseitig, damit der Verlauf mittig über dem Eingabefeld steht. */
   scrollbar-gutter: stable both-edges;
+
+  /* Hintergrundbild. Ein weißer Schleier hält den Text lesbar, in der Lesespalte am stärksten.
+     Mit Nachrichten im Verlauf tritt das Bild zurück, unten läuft es zum Eingabefeld hin aus. */
+  --veil-column: color-mix(in srgb, var(--bg) 92%, transparent);
+  --veil-side: color-mix(in srgb, var(--bg) 78%, transparent);
+  --veil-width: var(--column);
+  --veil-start: calc(50% - var(--veil-width) / 2);
+  --veil-end: calc(50% + var(--veil-width) / 2);
+  background:
+    linear-gradient(to top, var(--bg), transparent 40px),
+    linear-gradient(
+      to right,
+      var(--veil-side) calc(var(--veil-start) - 80px),
+      var(--veil-column) var(--veil-start) var(--veil-end),
+      var(--veil-side) calc(var(--veil-end) + 80px)
+    ),
+    url("./assets/background.svg") center / 100% 100% no-repeat var(--bg);
+}
+
+/* Auf der Startansicht ist das Bild deutlich zu sehen, der Text ist dort schmaler. */
+#chat:has(#welcome:not([hidden])) {
+  --veil-column: color-mix(in srgb, var(--bg) 84%, transparent);
+  --veil-side: transparent;
+  --veil-width: 540px;
+}
+
+/* Hier fehlt der Schleier oder das Bild stört nur. */
+@media print, (forced-colors: active) {
+  #chat {
+    background-image: none;
+  }
 }
 
 #chat:focus-visible {

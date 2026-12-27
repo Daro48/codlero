@@ -1,0 +1,11 @@
+<!-- Vorlage für das App-Symbol. Neu erzeugen mit: npx tauri icon src-tauri/icons/icon.svg -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Die rote Fläche hebt sich von hellem und dunklem Desktop ab. -->
+  <rect width="1024" height="1024" rx="224" fill="#c8102e" />
+  <!-- Zwei Klammern wie im Hintergrundbild, dazwischen der gemeinsame Knoten. -->
+  <g fill="none" stroke="#fff" stroke-width="104" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M400 232H368A80 80 0 0 0 288 312V416Q288 512 184 512Q288 512 288 608V712A80 80 0 0 0 368 792H400" />
+    <path d="M624 232H656A80 80 0 0 1 736 312V416Q736 512 840 512Q736 512 736 608V712A80 80 0 0 1 656 792H624" />
+  </g>
+  <circle cx="512" cy="512" r="104" fill="#fff" />
+</svg>
