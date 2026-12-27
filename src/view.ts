@@ -1,5 +1,6 @@
 import { agentName, withoutPlan } from "./plan.ts";
 import type { Chat, Entry, PlanEntry } from "./types.ts";
+import { type Block, splitBlocks, splitInline } from "./ui-code.ts";
 
 export type PlanActions = {
   start: (plan: PlanEntry) => void;
@@ -27,6 +28,64 @@ export function button(label: string, className: string, onClick: () => void): H
   return node;
 }
 
+// --- Antworten mit Code ---
+
+/** Was in einer Antwort gerade gezeichnet ist, damit beim Schreiben nur Neues neu entsteht. */
+const drawn = new WeakMap<HTMLElement, Block[]>();
+
+function codeBlock(): HTMLElement {
+  const node = make("div", "code");
+  const code = make("code");
+  const copy = button("Kopieren", "quiet", async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent ?? "");
+      copy.textContent = "Kopiert";
+    } catch (err) {
+      console.error(err);
+      copy.textContent = "Nicht kopiert";
+    }
+    window.setTimeout(() => (copy.textContent = "Kopieren"), 1500);
+  });
+  copy.title = "Code in die Zwischenablage kopieren";
+  const head = make("div", "code-head");
+  head.append(make("span", "code-language"), copy);
+  const pre = make("pre");
+  pre.append(code);
+  node.append(head, pre);
+  return node;
+}
+
+function fillBlock(node: HTMLElement, block: Block) {
+  if (block.kind === "code") {
+    node.querySelector(".code-language")!.textContent = block.language || "Code";
+    node.querySelector("code")!.textContent = block.text;
+  } else {
+    node.replaceChildren(...splitInline(block.text).map(({ code, text }) => (code ? make("code", "", text) : text)));
+  }
+}
+
+/** Zeichnet eine Antwort. Fertige Blöcke bleiben stehen, damit Auswahl und Kopieren-Knopf erhalten bleiben. */
+function renderAnswer(root: HTMLElement, text: string) {
+  const before = drawn.get(root) ?? [];
+  const blocks = splitBlocks(text);
+  blocks.forEach((block, index) => {
+    const old = before[index];
+    if (old && JSON.stringify(old) === JSON.stringify(block)) return;
+    let node = root.children[index] as HTMLElement | undefined;
+    if (!node || old?.kind !== block.kind) {
+      const fresh = block.kind === "code" ? codeBlock() : make("div", "text");
+      if (node) node.replaceWith(fresh);
+      else root.append(fresh);
+      node = fresh;
+    }
+    fillBlock(node, block);
+  });
+  while (root.children.length > blocks.length) root.lastElementChild!.remove();
+  drawn.set(root, blocks);
+}
+
+// --- Einträge ---
+
 const PLAN_STATUS: Record<PlanEntry["status"], string> = {
   open: "Wartet auf deine Bestätigung",
   running: "Das Team arbeitet",
@@ -48,7 +107,9 @@ function renderPlan(node: HTMLElement, plan: PlanEntry, actions: PlanActions) {
     item.append(details);
     list.append(item);
   }
-  node.replaceChildren(make("strong", "", "Plan"), make("span", "status", PLAN_STATUS[plan.status]), list);
+  const head = make("div", "plan-head");
+  head.append(make("strong", "", "Plan"), make("span", "status", PLAN_STATUS[plan.status]));
+  node.replaceChildren(head, list);
 
   if (plan.status === "open") {
     const hint = make("p", "hint");
@@ -78,8 +139,11 @@ export function renderEntry(node: HTMLElement, chat: Chat, entry: Entry, actions
       const text = withoutPlan(entry.text);
       node.className = "message agent";
       node.hidden = !text.trim();
-      node.replaceChildren(text);
-      if (label(entry.agent)) node.prepend(make("span", "agent-label", label(entry.agent)));
+      if (!node.firstChild) node.append(make("span", "agent-label"), make("div", "answer"));
+      const name = node.querySelector<HTMLElement>(".agent-label")!;
+      name.textContent = label(entry.agent);
+      name.hidden = !name.textContent;
+      renderAnswer(node.querySelector<HTMLElement>(".answer")!, text);
       break;
     }
     case "tools": {

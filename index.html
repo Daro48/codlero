@@ -9,19 +9,88 @@
   </head>
 
   <body>
-    <aside>
+    <aside id="sidebar" aria-label="Seitenleiste">
       <strong class="brand">codlero</strong>
-      <button id="new-chat" type="button">Neuer Chat</button>
+      <button id="new-chat" type="button" title="Neuen Chat im selben Projekt beginnen">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+        Neuer Chat
+      </button>
       <ul id="chat-list" aria-label="Chats"></ul>
       <p id="save-error" class="hint error" role="alert"></p>
     </aside>
 
     <div class="workspace">
-      <header>
-        <button id="project-button" type="button" class="project">Projektordner wählen</button>
+      <header class="topbar">
+        <button
+          id="sidebar-button"
+          type="button"
+          class="quiet"
+          aria-label="Chatliste"
+          aria-controls="sidebar"
+          title="Chatliste ein- oder ausblenden"
+        >
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2" y="3" width="12" height="10" rx="2" />
+            <path d="M6.5 3v10" />
+          </svg>
+        </button>
+        <button id="project-button" type="button" class="project">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 12V4.5A1.5 1.5 0 0 1 3.5 3H6l1.7 2h4.8A1.5 1.5 0 0 1 14 6.5V12a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12Z" />
+          </svg>
+          <span id="project-name">Projektordner wählen</span>
+        </button>
         <span class="spacer"></span>
-        <button id="git-button" type="button" title="Committen und zu GitHub oder GitLab pushen">Git</button>
-        <button id="key-button" type="button" class="quiet">API-Schlüssel</button>
+        <button
+          id="terminal-button"
+          type="button"
+          class="quiet"
+          aria-controls="terminal-panel"
+          title="Terminal öffnen oder schließen (Strg+Ö)"
+        >
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 4 4 4-4 4M8.5 12H13" /></svg>
+          <span class="label">Terminal</span>
+        </button>
+        <button
+          id="files-button"
+          type="button"
+          class="quiet"
+          aria-controls="files-panel"
+          title="Dateien des Projekts ansehen"
+        >
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M9 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6L9 2Zm0 0v4h4" />
+          </svg>
+          <span class="label">Dateien</span>
+        </button>
+        <button
+          id="git-button"
+          type="button"
+          class="quiet"
+          aria-controls="git-panel"
+          title="Committen und zu GitHub oder GitLab pushen"
+        >
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="4.5" cy="3.5" r="1.5" />
+            <circle cx="4.5" cy="12.5" r="1.5" />
+            <circle cx="11.5" cy="5.5" r="1.5" />
+            <path d="M4.5 5v6M11.5 7c0 2.5-3 2.5-7 3" />
+          </svg>
+          <span class="label">Git</span>
+        </button>
+        <button
+          id="key-button"
+          type="button"
+          class="quiet"
+          aria-controls="key-panel"
+          title="Cursor-API-Schlüssel eintragen oder löschen"
+        >
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="5" cy="11" r="2.5" />
+            <path d="m7 9 6-6M10.5 5.5l2 2" />
+          </svg>
+          <span class="label">API-Schlüssel</span>
+        </button>
       </header>
 
       <form id="key-panel" class="panel" hidden>
@@ -33,38 +102,56 @@
         <div class="row">
           <input id="key-input" type="password" autocomplete="off" spellcheck="false" />
           <button id="key-save" type="submit" class="primary">Speichern</button>
-          <button id="key-delete" type="button" class="quiet">Löschen</button>
+          <button id="key-delete" type="button" class="quiet" title="Gespeicherten Schlüssel löschen">Löschen</button>
         </div>
         <p id="key-status" class="hint" role="status"></p>
       </form>
 
-      <main id="chat">
+      <main id="chat" tabindex="0" aria-label="Verlauf">
         <div id="welcome">
           <h1>Was soll gebaut werden?</h1>
-          <p>Wähle einen Projektordner und beschreibe, was du vorhast.</p>
-          <p class="hint">
-            Mit + holst du weitere Agenten dazu. Ein Team macht zuerst einen Plan, den du bestätigst.
-            Danach ändern Agenten Dateien und führen Befehle aus, ohne zu fragen. Ein einzelner Agent
-            legt sofort los.
-          </p>
+          <ol class="steps">
+            <li id="project-step">
+              <strong>Projektordner wählen</strong>
+              <p id="project-hint" class="hint"></p>
+              <button id="welcome-project" type="button" class="primary">Projektordner wählen</button>
+            </li>
+            <li>
+              <strong>Agenten zusammenstellen</strong>
+              <p class="hint">
+                Ein einzelner Agent legt sofort los. Mit + holst du weitere dazu. Ein Team macht zuerst einen
+                Plan, den du bestätigst.
+              </p>
+            </li>
+            <li>
+              <strong>Beschreiben, was du vorhast</strong>
+              <p class="hint">Schreib es unten in das Nachrichtenfeld und drück Enter.</p>
+            </li>
+          </ol>
+          <p class="hint">Sobald Agenten arbeiten, ändern sie Dateien und führen Befehle aus, ohne zu fragen.</p>
         </div>
       </main>
 
       <form id="composer">
-        <div id="agents"></div>
-        <div class="row">
+        <div class="composer-box">
           <textarea
             id="message"
             rows="2"
             aria-label="Nachricht"
             placeholder="Nachricht (Enter sendet, Umschalt+Enter macht eine neue Zeile)"
           ></textarea>
-          <button id="send" type="submit" class="primary">Senden</button>
-          <button id="cancel" type="button" class="danger" hidden>Abbrechen</button>
+          <div class="composer-bar">
+            <div id="agents" role="group" aria-label="Agenten"></div>
+            <button id="send" type="submit" class="primary" title="Nachricht senden (Enter)">Senden</button>
+            <button id="cancel" type="button" class="danger" title="Laufende Agenten anhalten" hidden>Abbrechen</button>
+          </div>
         </div>
       </form>
+
+      <section id="terminal-panel" aria-label="Terminal" hidden></section>
     </div>
 
+    <section id="files-panel" aria-label="Dateien" hidden></section>
     <section id="git-panel" aria-label="Git" hidden></section>
   </body>
 </html>
