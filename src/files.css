@@ -1,0 +1,247 @@
+/* Breite, Rahmen und Position des Panels stehen in styles.css. */
+
+.files-panel {
+  container-type: inline-size;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.files-head,
+.files-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.files-head strong {
+  flex: 1;
+}
+
+.files-head button,
+.files-bar button {
+  flex: none;
+  padding: 3px 10px;
+  font-size: 13px;
+}
+
+.files-note {
+  flex: none;
+  margin: 0;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+
+.files-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* Ordnerbaum */
+
+.files-side {
+  flex: none;
+  width: 220px;
+  min-height: 0;
+  overflow: auto;
+  border-right: 1px solid var(--border);
+}
+
+.files-tree {
+  padding: 6px;
+  font-size: 13px;
+}
+
+.files-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 2px 6px 2px calc(var(--files-level) * 12px - 6px);
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.files-row::before {
+  content: "";
+  flex: none;
+  width: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.files-row[aria-expanded="false"]::before {
+  content: "▸";
+}
+
+.files-row[aria-expanded="true"]::before {
+  content: "▾";
+}
+
+.files-row:hover {
+  background: var(--bg);
+}
+
+.files-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.files-row[aria-selected="true"] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.files-heavy {
+  color: var(--muted);
+}
+
+.files-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.files-hint {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.files-hint.error {
+  color: var(--danger);
+}
+
+/* Codeansicht */
+
+.files-viewer {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.files-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.files-code {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: flex-start;
+  overflow: auto;
+  background: var(--bg);
+  font: 13px/1.5 "Cascadia Mono", Consolas, monospace;
+  tab-size: 4;
+}
+
+.files-code:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Die Nummern bleiben beim seitlichen Scrollen stehen und lassen sich nicht markieren. */
+.files-numbers {
+  position: sticky;
+  left: 0;
+  flex: none;
+  padding: 8px 10px 8px 12px;
+  background: var(--bg);
+  color: var(--muted);
+  text-align: right;
+  white-space: pre;
+  user-select: none;
+}
+
+.files-text {
+  flex: none;
+  margin: 0;
+  padding: 8px 16px 8px 4px;
+  font: inherit;
+  white-space: pre;
+}
+
+.files-text code {
+  font: inherit;
+}
+
+@container (max-width: 520px) {
+  .files-body {
+    flex-direction: column;
+  }
+
+  .files-side {
+    width: auto;
+    max-height: 40%;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
+/* Syntaxfarben */
+
+.files-text :is(.hljs-comment, .hljs-quote) {
+  color: light-dark(#62686f, #959ba4);
+  font-style: italic;
+}
+
+.files-text :is(.hljs-keyword, .hljs-doctag, .hljs-selector-pseudo, .hljs-template-tag) {
+  color: light-dark(#a3228f, #e39ae0);
+}
+
+.files-text :is(.hljs-string, .hljs-regexp, .hljs-char, .hljs-addition, .hljs-code) {
+  color: light-dark(#23702f, #9fd18b);
+}
+
+.files-text :is(.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet, .hljs-link) {
+  color: light-dark(#9a4a00, #f0b27a);
+}
+
+.files-text :is(.hljs-title, .hljs-section, .hljs-name, .hljs-selector-tag, .hljs-selector-id) {
+  color: light-dark(#1f5fbf, #82b4ff);
+}
+
+.files-text :is(.hljs-type, .hljs-built_in, .hljs-title.class_, .hljs-selector-class) {
+  color: light-dark(#0b6b75, #6fd0d8);
+}
+
+.files-text
+  :is(.hljs-attr, .hljs-attribute, .hljs-property, .hljs-variable, .hljs-template-variable, .hljs-selector-attr) {
+  color: light-dark(#7a5200, #e2c27a);
+}
+
+.files-text :is(.hljs-meta, .hljs-tag) {
+  color: var(--muted);
+}
+
+.files-text .hljs-deletion {
+  color: var(--danger);
+}
+
+.files-text .hljs-subst {
+  color: var(--text);
+}
+
+.files-text :is(.hljs-section, .hljs-strong) {
+  font-weight: 600;
+}
+
+.files-text .hljs-emphasis {
+  font-style: italic;
+}
