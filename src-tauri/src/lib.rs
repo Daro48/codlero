@@ -1,9 +1,11 @@
 mod chats;
+mod files;
 mod git;
 mod project;
 mod remote;
 mod secrets;
 mod sidecar;
+mod terminal;
 
 use std::{
     path::{Path, PathBuf},
@@ -12,11 +14,12 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 use chats::check_id;
 use project::Project;
 use sidecar::Sidecar;
+use terminal::Terminals;
 
 const AGENT_EVENT: &str = "agent-event";
 #[cfg(windows)]
@@ -257,6 +260,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .manage(Terminals::default())
         .setup(|app| {
             let handle = app.handle().clone();
             app.manage(Sidecar::new(
@@ -289,7 +294,19 @@ pub fn run() {
             finish_team,
             send_message,
             cancel_agent,
+            files::list_dir,
+            files::read_file,
+            terminal::terminal_open,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_close,
+            terminal::terminal_close_all,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                app.state::<Terminals>().close_all();
+            }
+        });
 }
