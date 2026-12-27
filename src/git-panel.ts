@@ -27,10 +27,12 @@ export function createGitPanel(
   const head = make("div", "git-head");
   head.append(make("strong", "", "Git"), close);
   root.replaceChildren(head, status, body);
+  // Damit Strg+Enter auch nach einem Klick auf Text oder Dateien im Panel ankommt.
+  root.tabIndex = -1;
 
   const message = make("textarea");
   message.rows = 2;
-  message.placeholder = "Was hast du geändert?";
+  message.placeholder = "Was hast du geändert? (Strg+Enter committet)";
   message.setAttribute("aria-label", "Commit-Nachricht");
   const address = make("input");
   address.placeholder = "https://github.com/name/projekt.git";
@@ -116,6 +118,7 @@ export function createGitPanel(
     const commitForm = make("form", "git-section");
     const commit = make("button", "primary", "Commit");
     commit.type = "submit";
+    commit.title = "Änderungen committen (Strg+Enter)";
     commit.disabled = busy || changes.length === 0;
     const files = make("ul", "git-files");
     for (const { kind, path } of changes.slice(0, MAX_FILES)) {
@@ -138,7 +141,9 @@ export function createGitPanel(
     }
     commitForm.addEventListener("submit", async (event) => {
       event.preventDefault();
+      const empty = !message.value.trim();
       if (await act("Wird committet …", "Commit gespeichert.", "git_commit", { message: message.value })) message.value = "";
+      else if (empty) message.focus();
     });
 
     // Push
@@ -223,6 +228,18 @@ export function createGitPanel(
     root.hidden = !root.hidden;
     void refresh();
   }
+
+  root.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || !event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
+    if (event.isComposing || event.defaultPrevented) return;
+    // Auch beim Halten der Taste, sonst löst sie einen Knopf mit Fokus aus, etwa Push.
+    event.preventDefault();
+    if (event.repeat || working) return;
+    const { form } = event.target === address ? address : message;
+    const submit = form?.querySelector<HTMLButtonElement>("button[type=submit]");
+    // Ohne Git hängt das Formular nicht mehr im Panel.
+    if (form?.isConnected && submit && !submit.disabled) form.requestSubmit(submit);
+  });
 
   return { refresh, toggle };
 }
