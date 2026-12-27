@@ -5,7 +5,10 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { DEFAULT_MODEL, MAX_AGENTS, addAgent, addText, addTool, newChat, newId, repair, stopTools, titleFrom } from "./chat.ts";
 import { agentName, describeOutcome, parsePlan, planningPrompt, roundReport, workerPrompt } from "./plan.ts";
 import type { AgentEvent, Chat, ChatSummary, Entry, Model, Outcome, PlanEntry } from "./types.ts";
+import { createFilesPanel } from "./files.ts";
 import { createGitPanel } from "./git-panel.ts";
+import { createTerminalPanel } from "./terminal.ts";
+import { followPanel, setupSidebar } from "./ui-layout.ts";
 import { type PlanActions, make, renderEntry } from "./view.ts";
 
 type Project = { path: string; name: string; isEmpty: boolean };
@@ -43,6 +46,16 @@ const message = element<HTMLTextAreaElement>("message");
 const sendButton = element<HTMLButtonElement>("send");
 const cancelButton = element<HTMLButtonElement>("cancel");
 const projectButton = element<HTMLButtonElement>("project-button");
+const projectLabel = element("project-name");
+const projectHint = element("project-hint");
+const welcomeProject = element<HTMLButtonElement>("welcome-project");
+const terminalRoot = element("terminal-panel");
+const filesRoot = element("files-panel");
+const gitRoot = element("git-panel");
+const terminalButton = element<HTMLButtonElement>("terminal-button");
+const filesButton = element<HTMLButtonElement>("files-button");
+const gitButton = element<HTMLButtonElement>("git-button");
+const keyButton = element<HTMLButtonElement>("key-button");
 const keyPanel = element<HTMLFormElement>("key-panel");
 const keyInput = element<HTMLInputElement>("key-input");
 const keySave = element<HTMLButtonElement>("key-save");
@@ -130,33 +143,52 @@ function add(chat: Chat, entry: Entry) {
 const note = (chat: Chat, text: string, error = false) => add(chat, { kind: "note", text, error });
 
 function renderChatList() {
+  // Beim Neuzeichnen verliert ein Knopf in der Liste sonst den Fokus.
+  const focused = chatList.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+  const focusedId = focused?.closest("li")?.dataset.id;
   chatList.replaceChildren(
     ...summaries.map(({ id, title, projectName }) => {
       const item = make("li");
+      const busy = runs.has(id);
+      item.dataset.id = id;
       item.classList.toggle("active", id === current.id);
-      item.classList.toggle("busy", runs.has(id));
+      item.classList.toggle("busy", busy);
       const openButton = make("button", "chat-open");
       openButton.type = "button";
-      openButton.append(make("span", "chat-title", title), make("span", "hint", projectName));
+      openButton.title = title;
+      if (id === current.id) openButton.setAttribute("aria-current", "true");
+      const place = [busy ? "Arbeitet …" : "", projectName].filter(Boolean).join(" · ");
+      openButton.append(make("span", "chat-title", title), make("span", "hint", place));
       openButton.addEventListener("click", () => void openChat(id));
 
       const remove = make("button", "chat-delete", "×");
       remove.type = "button";
-      remove.title = "Chat löschen";
-      remove.disabled = runs.has(id);
+      remove.title = busy ? "Solange Agenten arbeiten, lässt sich der Chat nicht löschen" : "Chat löschen";
+      remove.setAttribute("aria-label", `Chat „${title}“ löschen`);
+      remove.disabled = busy;
       remove.addEventListener("click", () => {
         if (remove.dataset.confirm) return void deleteChat(id);
         remove.dataset.confirm = "1";
         remove.textContent = "Löschen?";
+        remove.setAttribute("aria-label", `Chat „${title}“ wirklich löschen?`);
       });
       remove.addEventListener("blur", () => {
         delete remove.dataset.confirm;
         remove.textContent = "×";
+        remove.setAttribute("aria-label", `Chat „${title}“ löschen`);
       });
       item.append(openButton, remove);
       return item;
     }),
   );
+  if (!focused || !focusedId) return;
+  const item = [...chatList.children].find((node) => (node as HTMLElement).dataset.id === focusedId);
+  item?.querySelector<HTMLElement>(`.${focused.className}`)?.focus({ preventScroll: true });
+}
+
+/** Der geklickte Knopf ist nach dem Neuzeichnen weg, der Fokus bleibt so trotzdem in der Leiste. */
+function focusAgents() {
+  [...agentBar.querySelectorAll<HTMLElement>("select, .plus:enabled")].at(-1)?.focus();
 }
 
 function renderAgents() {
@@ -183,6 +215,7 @@ function renderAgents() {
         current.agents = current.agents.filter((other) => other !== agent);
         scheduleSave(current);
         renderAgents();
+        focusAgents();
       });
       chip.append(remove);
     }
@@ -191,13 +224,14 @@ function renderAgents() {
 
   const plus = make("button", "plus", "+");
   plus.type = "button";
-  plus.title = "Agent hinzufügen";
+  plus.title = current.agents.length < MAX_AGENTS ? "Agent hinzufügen" : `Mehr als ${MAX_AGENTS} Agenten gehen nicht`;
   plus.setAttribute("aria-label", "Agent hinzufügen");
   plus.disabled = busy || current.agents.length >= MAX_AGENTS;
   plus.addEventListener("click", () => {
     current.agents = addAgent(current.agents);
     scheduleSave(current);
     renderAgents();
+    focusAgents();
   });
   agentBar.replaceChildren(...chips, plus);
 
@@ -211,20 +245,41 @@ function renderAgents() {
   }
 }
 
-const gitPanel = createGitPanel(element("git-panel"), {
+const gitPanel = createGitPanel(gitRoot, {
   projectPath: () => current.projectPath,
   projectBusy: () => runs.has(current.id) || projectIsBusy(current),
 });
+const terminalPanel = createTerminalPanel(terminalRoot, { projectPath: () => current.projectPath });
+const filesPanel = createFilesPanel(filesRoot, { projectPath: () => current.projectPath });
+
+/** Dateien und Git teilen sich den Platz rechts, deshalb ist immer nur eins davon offen. */
+function toggleFiles() {
+  if (filesRoot.hidden && !gitRoot.hidden) gitPanel.toggle();
+  filesPanel.toggle();
+}
+
+function toggleGit() {
+  if (gitRoot.hidden && !filesRoot.hidden) filesPanel.toggle();
+  gitPanel.toggle();
+}
 
 function renderControls() {
   void gitPanel.refresh();
+  terminalPanel.refresh();
+  filesPanel.refresh();
   const run = runs.get(current.id);
   sendButton.hidden = Boolean(run);
   cancelButton.hidden = !run;
   cancelButton.disabled = !run || run.cancelled || run.mode === "merging";
   projectButton.disabled = Boolean(run);
-  projectButton.textContent = current.projectName || "Projektordner wählen";
-  projectButton.title = current.projectPath;
+  projectLabel.textContent = current.projectName || "Projektordner wählen";
+  const projectTip = run ? "Solange Agenten arbeiten, lässt sich der Ordner nicht wechseln." : "Anderen Ordner wählen";
+  projectButton.title = current.projectPath ? `${current.projectPath}\n${projectTip}` : "Ordner wählen, in dem die Agenten arbeiten";
+  welcomeProject.hidden = Boolean(current.projectPath);
+  projectHint.textContent = current.projectPath
+    ? `„${current.projectName}“ ist ausgewählt.`
+    : "In diesem Ordner arbeiten die Agenten. Er darf auch leer sein.";
+  element("project-step").classList.toggle("done", Boolean(current.projectPath));
   keySave.disabled = keyDelete.disabled = runs.size > 0;
   renderAgents();
   renderChatList();
@@ -610,13 +665,33 @@ message.addEventListener("keydown", (event) => {
 });
 cancelButton.addEventListener("click", () => void cancelRun());
 projectButton.addEventListener("click", () => void chooseProject());
+welcomeProject.addEventListener("click", async () => {
+  if (await chooseProject()) message.focus();
+});
 element("new-chat").addEventListener("click", () => {
   showChat(newChat(current));
   message.focus();
 });
-element("git-button").addEventListener("click", () => gitPanel.toggle());
-window.addEventListener("focus", () => void gitPanel.refresh());
-element("key-button").addEventListener("click", () => showKeyPanel(Boolean(keyPanel.hidden)));
+terminalButton.addEventListener("click", () => terminalPanel.toggle());
+filesButton.addEventListener("click", toggleFiles);
+gitButton.addEventListener("click", toggleGit);
+followPanel(terminalRoot, terminalButton, "aria-pressed");
+followPanel(filesRoot, filesButton, "aria-pressed");
+followPanel(gitRoot, gitButton, "aria-pressed");
+followPanel(keyPanel, keyButton, "aria-expanded");
+setupSidebar(element("sidebar"), element("sidebar-button"));
+window.addEventListener("focus", () => {
+  void gitPanel.refresh();
+  filesPanel.refresh();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+  // Im Terminal gehört Escape dem laufenden Programm.
+  if (terminalRoot.contains(event.target as Node)) return;
+  if (!keyPanel.hidden && !gitRoot.contains(event.target as Node)) showKeyPanel(false);
+  else if (!gitRoot.hidden) gitPanel.toggle();
+});
+keyButton.addEventListener("click", () => showKeyPanel(Boolean(keyPanel.hidden)));
 keyPanel.addEventListener("submit", (event) => {
   event.preventDefault();
   void saveKey();

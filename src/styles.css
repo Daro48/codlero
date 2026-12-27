@@ -1,16 +1,36 @@
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f7f7f5, #191a1c);
-  --surface: light-dark(#ffffff, #232427);
-  --border: light-dark(#dcdcd6, #37393d);
-  --text: light-dark(#1f2023, #ececea);
-  --muted: light-dark(#66686e, #a0a2a8);
+  --bg: light-dark(#f5f6f6, #17191c);
+  --surface: light-dark(#ffffff, #1f2225);
+  --border: light-dark(#dcdfe0, #34383d);
+  --text: light-dark(#1b1d20, #e8eaec);
+  --muted: light-dark(#5a6067, #a3a9b0);
   --accent: light-dark(#0f766e, #2dd4bf);
   --on-accent: light-dark(#ffffff, #06211e);
   --danger: light-dark(#b42318, #ff8a7a);
-  font: 15px/1.55 "Segoe UI", system-ui, sans-serif;
+  --warning: light-dark(#8a5300, #f0b95a);
+
+  /* Abgeleitete Flächen */
+  --hover: light-dark(#eceeee, #2a2e32);
+  --field-border: light-dark(#8b9298, #6b727a);
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  --danger-soft: color-mix(in srgb, var(--danger) 9%, var(--surface));
+  --code-bg: light-dark(#eef0f0, #121416);
+
+  --radius-small: 6px;
+  --radius: 8px;
+  --radius-large: 14px;
+  --shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 4px 16px rgb(0 0 0 / 6%);
+  --shadow-overlay: 0 8px 32px rgb(0 0 0 / 28%);
+
+  --topbar-height: 52px;
+  --column: 760px;
+  --mono: "Cascadia Code", Consolas, ui-monospace, monospace;
+
+  font: 15px/1.55 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color: var(--text);
   background: var(--bg);
+  scrollbar-color: color-mix(in srgb, var(--muted) 50%, transparent) transparent;
 }
 
 * {
@@ -25,14 +45,146 @@ body {
   margin: 0;
   height: 100vh;
   display: flex;
+  overflow: hidden;
 }
 
-/* Chatliste */
+/* Bedienelemente. Das versteckte Eingabefeld von xterm bleibt überall ausgenommen. */
 
-aside {
+button,
+input,
+select,
+textarea:where(:not(.xterm-helper-textarea)) {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 120ms,
+    border-color 120ms;
+}
+
+button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+button:disabled,
+select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+input,
+textarea:where(:not(.xterm-helper-textarea)) {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-color: var(--field-border);
+}
+
+textarea:where(:not(.xterm-helper-textarea)) {
+  resize: none;
+  max-height: min(200px, 30vh);
+  field-sizing: content;
+}
+
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+:focus-visible:where(:not(.xterm-helper-textarea)) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.icon {
   flex: none;
-  width: 220px;
-  padding: 12px;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.quiet {
+  border-color: transparent;
+  background: transparent;
+}
+
+.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text));
+}
+
+.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+.link,
+.link:hover:not(:disabled) {
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.link:hover:not(:disabled) {
+  text-decoration-thickness: 2px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.hint {
+  margin: 4px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.error {
+  color: var(--danger);
+}
+
+/* Seitenleiste */
+
+#sidebar {
+  flex: none;
+  width: 240px;
+  padding: 0 10px 10px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -41,26 +193,55 @@ aside {
 }
 
 .brand {
-  padding-inline: 4px;
+  flex: none;
+  height: var(--topbar-height);
+  margin-bottom: -10px;
+  padding-inline: 8px;
+  font-size: 17px;
+  line-height: var(--topbar-height);
+  letter-spacing: -0.01em;
 }
 
 #chat-list {
   flex: 1;
-  margin: 0;
-  padding: 0;
+  min-height: 0;
+  /* Platz für den Fokusrahmen, den die Liste sonst abschneidet. */
+  margin: 0 -4px;
+  padding: 4px;
   overflow-y: auto;
   list-style: none;
 }
 
-#chat-list li {
-  display: flex;
-  align-items: center;
-  border-radius: 8px;
+#chat-list:empty::before {
+  content: "Noch keine Chats";
+  padding-inline: 8px;
+  color: var(--muted);
+  font-size: 13px;
 }
 
-#chat-list li:hover,
+#chat-list li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: 2px;
+  border-radius: var(--radius);
+}
+
+#chat-list li:hover {
+  background: var(--hover);
+}
+
 #chat-list li.active {
-  background: var(--bg);
+  background: var(--accent-soft);
+}
+
+#chat-list li.active::before {
+  content: "";
+  position: absolute;
+  inset: 8px auto 8px 0;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--accent);
 }
 
 #chat-list button {
@@ -71,7 +252,8 @@ aside {
 .chat-open {
   flex: 1;
   min-width: 0;
-  padding: 6px 8px;
+  display: block;
+  padding: 6px 4px 6px 12px;
   text-align: left;
 }
 
@@ -86,9 +268,19 @@ aside {
   font-weight: 600;
 }
 
+.active .hint {
+  color: color-mix(in srgb, var(--muted) 80%, var(--text));
+}
+
 .busy .chat-title::before {
-  content: "● ";
-  color: var(--accent);
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1s ease-in-out infinite alternate;
 }
 
 .chat-delete {
@@ -97,7 +289,12 @@ aside {
   opacity: 0;
 }
 
+.chat-delete:disabled {
+  visibility: hidden;
+}
+
 li:hover .chat-delete,
+.chat-open:focus-visible + .chat-delete,
 .chat-delete:focus-visible,
 .chat-delete[data-confirm] {
   opacity: 1;
@@ -105,6 +302,12 @@ li:hover .chat-delete,
 
 .chat-delete[data-confirm] {
   color: var(--danger);
+  font-size: 13px;
+}
+
+#save-error:empty,
+#key-status:empty {
+  display: none;
 }
 
 /* Arbeitsbereich */
@@ -116,149 +319,171 @@ li:hover .chat-delete,
   flex-direction: column;
 }
 
-header,
-.panel,
-#composer {
-  flex: none;
-  padding: 10px 16px;
-  background: var(--surface);
+/* Kopfzeile und Schlüsselabfrage bleiben über den Bereichen, die sich rechts darüberlegen. */
+.topbar,
+.panel {
+  position: relative;
+  z-index: 21;
 }
 
-header {
+.topbar {
+  flex: none;
+  height: var(--topbar-height);
+  padding-inline: 10px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  container-type: inline-size;
 }
 
-.spacer {
-  flex: 1;
+.topbar button {
+  position: relative;
+  flex: none;
+  padding-inline: 9px;
 }
 
-button,
-input,
-select,
-textarea {
-  font: inherit;
-  color: inherit;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-}
-
-button {
-  padding: 6px 12px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-button:hover:not(:disabled) {
+.topbar button[aria-pressed="true"],
+#key-button[aria-expanded="true"] {
   border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
-button:disabled,
-select:disabled {
-  opacity: 0.5;
-  cursor: default;
+.topbar .project {
+  flex: 0 1 auto;
+  min-width: 36px;
+  font-weight: 600;
 }
 
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.project {
+.project span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.quiet {
-  background: transparent;
-}
-
-.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-}
-
-.danger {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-
-.link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  text-decoration: underline;
+/* Wird die Kopfzeile schmal, bleiben die Symbole. Der Name ist weiter vorlesbar. */
+@container (max-width: 600px) {
+  .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 
 .panel {
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 12px 16px;
+  overflow-y: auto;
   border-bottom: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .panel label {
   font-weight: 600;
 }
 
-.row {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-}
-
-input,
-textarea {
-  flex: 1;
-  min-width: 0;
-  padding: 7px 10px;
-}
-
-textarea {
-  resize: none;
-  max-height: 200px;
-  field-sizing: content;
-}
-
-.hint {
-  margin: 4px 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.error {
-  color: var(--danger);
+.panel input {
+  flex: 1 1 140px;
+  max-width: 420px;
 }
 
 /* Verlauf */
 
 #chat {
   flex: 1;
-  overflow-y: auto;
-  padding: 20px 16px;
+  min-height: 0;
+  padding: 24px 10px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  /* Beidseitig, damit der Verlauf mittig über dem Eingabefeld steht. */
+  scrollbar-gutter: stable both-edges;
+}
+
+#chat:focus-visible {
+  outline-offset: -2px;
 }
 
 #chat > * {
   flex: none;
   width: 100%;
-  max-width: 760px;
+  max-width: var(--column);
   margin-inline: auto;
 }
 
-#welcome {
+#chat > #welcome {
+  max-width: 520px;
   margin-block: auto;
-  text-align: center;
 }
 
 #welcome h1 {
-  margin: 0 0 4px;
-  font-size: 24px;
+  margin: 0 0 20px;
+  font-size: 26px;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.steps {
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.steps li {
+  position: relative;
+  padding: 0 0 18px 42px;
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--field-border);
+  border-radius: 50%;
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 24px;
+  text-align: center;
+}
+
+.steps li.done::before {
+  content: "✓";
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.steps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 31px;
+  bottom: 7px;
+  left: 13px;
+  width: 1px;
+  background: var(--border);
+}
+
+.steps .hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.steps button {
+  margin-top: 8px;
+  padding: 8px 16px;
 }
 
 .message {
@@ -266,125 +491,402 @@ textarea {
   overflow-wrap: anywhere;
 }
 
-.message.user {
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
+/* Rechtsbündig an der Lesespalte, auch wenn der Verlauf breiter ist. */
+#chat > .message.user {
+  width: fit-content;
+  max-width: min(85%, 640px);
+  margin-inline: auto max(0px, (100% - var(--column)) / 2);
+  padding: 9px 14px;
+  border-radius: var(--radius-large) var(--radius-large) 4px var(--radius-large);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
 }
 
 .agent-label {
   display: block;
+  margin-bottom: 2px;
   color: var(--accent);
   font-size: 13px;
   font-weight: 600;
+}
+
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+}
+
+.answer .text code {
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--code-bg);
+}
+
+.code {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--code-bg);
+}
+
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 4px 3px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.code-language {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-head button {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--radius-small);
+}
+
+.code pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  line-height: 1.5;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.code pre:focus-visible {
+  outline-offset: -2px;
 }
 
 .tool,
 .note {
   color: var(--muted);
   font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.tool {
+  position: relative;
+  padding-left: 18px;
 }
 
 .tool::before {
   content: "";
-  display: inline-block;
+  position: absolute;
+  top: 6px;
+  left: 2px;
   width: 8px;
   height: 8px;
-  margin-right: 8px;
+  border: 1.5px solid var(--muted);
   border-radius: 50%;
-  background: var(--accent);
+}
+
+.tool[data-status="running"] {
+  color: var(--text);
 }
 
 .tool[data-status="running"]::before {
+  border-color: var(--accent);
+  background: var(--accent);
   animation: pulse 1s ease-in-out infinite alternate;
 }
 
 .note.error {
+  padding: 8px 12px;
+  border-left: 3px solid var(--danger);
+  border-radius: var(--radius-small);
+  background: var(--danger-soft);
   color: var(--danger);
 }
 
+/* Plan */
+
 .plan {
-  padding: 12px 14px;
+  --state: var(--muted);
+  padding: 14px 16px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-large);
   background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
-.plan[data-status="open"] {
-  border-color: var(--accent);
+.plan[data-status="open"],
+.plan[data-status="running"],
+.plan[data-status="done"] {
+  --state: var(--accent);
+}
+
+.plan[data-status="interrupted"] {
+  --state: var(--warning);
+}
+
+.plan[data-status="open"],
+.plan[data-status="interrupted"] {
+  border-color: var(--state);
+}
+
+.plan[data-status="discarded"] {
+  box-shadow: none;
+}
+
+.plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
 }
 
 .plan .status {
-  margin-left: 8px;
-  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 10px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--state) 12%, var(--surface));
+  color: var(--state);
   font-size: 13px;
+  font-weight: 600;
+}
+
+.plan .status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.plan[data-status="running"] .status::before {
+  animation: pulse 1s ease-in-out infinite alternate;
 }
 
 .plan ul {
-  margin: 8px 0;
+  margin: 10px 0;
   padding: 0;
   list-style: none;
 }
 
+.plan ul:last-child {
+  margin-bottom: 0;
+}
+
+.plan li + li {
+  border-top: 1px solid var(--border);
+}
+
 .plan summary {
-  padding: 3px 0;
+  padding: 7px 4px;
+  border-radius: var(--radius-small);
   cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.plan summary:hover {
+  background: var(--hover);
 }
 
 .plan details p {
-  margin: 4px 0 8px 16px;
+  margin: 2px 0 10px 20px;
   color: var(--muted);
+  font-size: 14px;
 }
 
-/* Agenten */
+.plan .row {
+  margin-top: 10px;
+}
+
+/* Eingabe und Agenten */
+
+#composer {
+  flex: none;
+  padding: 0 20px 14px;
+}
+
+.composer-box {
+  max-width: var(--column);
+  margin-inline: auto;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-large);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+/* Der Rahmen der ganzen Fläche zeigt den Fokus des Textfelds. */
+.composer-box:has(#message:focus) {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+
+#message {
+  display: block;
+  width: 100%;
+  padding: 11px 14px 4px;
+  border: 0;
+  outline: 0;
+  background: none;
+}
+
+.composer-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 6px 8px 8px;
+}
+
+.composer-bar > button {
+  flex: none;
+  min-width: 84px;
+}
 
 #agents {
+  flex: 1;
+  min-width: 0;
+  max-height: 104px;
+  /* Platz für den Fokusrahmen, den der Bereich sonst abschneidet. */
+  margin: -3px;
+  padding: 3px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: 6px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+#agents .hint {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .agent-chip {
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 4px 3px 10px;
+  gap: 2px;
+  padding-left: 10px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
+  background: var(--bg);
   font-size: 13px;
 }
 
+.agent-chip span {
+  flex: none;
+  font-weight: 600;
+}
+
 .agent-chip select {
-  max-width: 190px;
-  padding: 3px 4px;
+  min-width: 0;
+  max-width: 180px;
+  padding: 4px;
+  field-sizing: content;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+/* Die aufgeklappte Liste zeichnet der Browser, sie braucht feste Farben. */
+.agent-chip option {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.agent-chip select:hover:not(:disabled) {
+  color: var(--text);
 }
 
 .agent-chip button {
-  padding: 2px 7px;
-  border: 0;
+  padding: 3px 8px;
 }
 
 .plus {
-  padding: 3px 11px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   font-size: 17px;
 }
 
-#composer {
+/* Bereiche für Terminal, Dateien und Git. Der Inhalt bringt sein eigenes Aussehen mit. */
+
+#terminal-panel {
+  flex: none;
+  height: min(280px, 50vh);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  isolation: isolate;
   border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+#files-panel,
+#git-panel {
+  flex: none;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  isolation: isolate;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+
+#files-panel {
+  width: min(55vw, 760px);
+}
+
+#git-panel {
+  width: 320px;
 }
 
 /* Git-Panel */
 
-#git-panel {
+.git-head {
   flex: none;
-  width: 300px;
-  padding: 12px;
+  height: var(--topbar-height);
+  padding: 0 8px 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+}
+
+.close {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 19px;
+}
+
+#git-panel > .hint {
+  flex: none;
+  max-height: 30%;
+  margin: 0;
+  padding: 10px 16px 0;
   overflow-y: auto;
-  border-left: 1px solid var(--border);
-  background: var(--surface);
+}
+
+#git-panel > .hint:empty {
+  display: none;
 }
 
 #git-panel .hint,
@@ -392,13 +894,27 @@ textarea {
   overflow-wrap: anywhere;
 }
 
+.git-body {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 16px 16px;
+  overflow-y: auto;
+}
+
 .git-section {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 12px;
-  padding-top: 12px;
+  gap: 8px;
+}
+
+.git-section + .git-section {
+  margin-top: 16px;
+  padding-top: 16px;
   border-top: 1px solid var(--border);
+}
+
+.git-section .hint {
+  margin: 0;
 }
 
 .git-section textarea {
@@ -422,6 +938,7 @@ textarea {
   display: flex;
   justify-content: space-between;
   gap: 8px;
+  padding: 2px 0;
 }
 
 .git-files .path {
@@ -433,7 +950,6 @@ textarea {
 
 .git-files .hint {
   flex: none;
-  margin: 0;
 }
 
 @keyframes pulse {
@@ -442,8 +958,65 @@ textarea {
   }
 }
 
+/* Reicht der Platz nicht für alles nebeneinander, liegen die Bereiche rechts über dem Verlauf.
+   Die Kopfzeile bleibt frei, damit ihre Knöpfe erreichbar sind. */
+
+@media (max-width: 1180px) {
+  #files-panel {
+    position: fixed;
+    inset: var(--topbar-height) 0 0 auto;
+    z-index: 20;
+    width: max(55vw, min(640px, 100vw - 32px));
+    border-top: 1px solid var(--border);
+    box-shadow: var(--shadow-overlay);
+  }
+}
+
+@media (max-width: 860px) {
+  #git-panel {
+    position: fixed;
+    inset: var(--topbar-height) 0 0 auto;
+    z-index: 20;
+    border-top: 1px solid var(--border);
+    box-shadow: var(--shadow-overlay);
+  }
+
+  #sidebar {
+    width: 176px;
+  }
+
+  #chat {
+    padding: 18px 2px;
+  }
+
+  #composer {
+    padding: 0 12px 12px;
+  }
+}
+
+@media (max-height: 560px) {
+  #terminal-panel {
+    height: 34vh;
+  }
+
+  #chat {
+    padding-block: 8px;
+  }
+
+  #agents {
+    max-height: 72px;
+  }
+
+  textarea:where(:not(.xterm-helper-textarea)) {
+    max-height: 15vh;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .tool::before {
+  *,
+  ::before,
+  ::after {
     animation: none !important;
+    transition: none !important;
   }
 }

@@ -21,7 +21,12 @@ export function createGitPanel(
   const status = make("p", "hint");
   status.setAttribute("role", "status");
   const body = make("div", "git-body");
-  root.replaceChildren(make("strong", "", "Git"), status, body);
+  const close = button("×", "quiet close", toggle);
+  close.title = "Schließen (Esc)";
+  close.setAttribute("aria-label", "Git schließen");
+  const head = make("div", "git-head");
+  head.append(make("strong", "", "Git"), close);
+  root.replaceChildren(head, status, body);
 
   const message = make("textarea");
   message.rows = 2;
@@ -47,7 +52,7 @@ export function createGitPanel(
     if (working) return false;
     const projectPath = context.projectPath();
     working = true;
-    for (const node of root.querySelectorAll("button")) node.disabled = true;
+    for (const node of body.querySelectorAll("button")) node.disabled = true;
     say(label);
     let ok = true;
     try {
@@ -214,11 +219,10 @@ export function createGitPanel(
     }
   }
 
-  return {
-    refresh,
-    toggle() {
-      root.hidden = !root.hidden;
-      void refresh();
-    },
-  };
+  function toggle() {
+    root.hidden = !root.hidden;
+    void refresh();
+  }
+
+  return { refresh, toggle };
 }
