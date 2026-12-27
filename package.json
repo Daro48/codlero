@@ -9,6 +9,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "desktop": "tauri build --no-bundle && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/desktop.ps1",
     "test": "node --test \"tests/*.test.ts\" && npm test --prefix sidecar && cargo test --manifest-path src-tauri/Cargo.toml"
   },
   "dependencies": {
