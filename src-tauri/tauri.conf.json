@@ -13,8 +13,8 @@
     "windows": [
       {
         "title": "codlero",
-        "width": 960,
-        "height": 720,
+        "width": 1280,
+        "height": 800,
         "minWidth": 560,
         "minHeight": 420
       }
