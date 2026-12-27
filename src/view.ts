@@ -1,5 +1,5 @@
 import { agentName, withoutPlan } from "./plan.ts";
-import type { Chat, Entry, PlanEntry } from "./types.ts";
+import type { Chat, Entry, ImageRef, PlanEntry } from "./types.ts";
 import { type Block, splitBlocks, splitInline } from "./ui-code.ts";
 
 export type PlanActions = {
@@ -8,6 +8,11 @@ export type PlanActions = {
   merge: (plan: PlanEntry) => void;
   /** Hinweis, was der Start am Git-Stand des Projekts ändert. */
   gitHint: () => Promise<string>;
+};
+
+export type EntryActions = PlanActions & {
+  /** Zeichnet die Bilder einer Nachricht. */
+  images: (chatId: string, images: ImageRef[]) => HTMLElement;
 };
 
 export function make<K extends keyof HTMLElementTagNameMap>(
@@ -127,13 +132,17 @@ function renderPlan(node: HTMLElement, plan: PlanEntry, actions: PlanActions) {
   }
 }
 
-export function renderEntry(node: HTMLElement, chat: Chat, entry: Entry, actions: PlanActions) {
+export function renderEntry(node: HTMLElement, chat: Chat, entry: Entry, actions: EntryActions) {
   const label = (agent: string) => (chat.agents.length > 1 || agent !== "a1" ? agentName(agent) : "");
   node.hidden = false;
   switch (entry.kind) {
     case "user":
       node.className = "message user";
       node.textContent = entry.text;
+      if (entry.images?.length) {
+        const text = entry.text ? [make("div", "", entry.text)] : [];
+        node.replaceChildren(...text, actions.images(chat.id, entry.images));
+      }
       break;
     case "text": {
       const text = withoutPlan(entry.text);

@@ -7,7 +7,12 @@ export const agentName = (id: string) => `Agent ${id.slice(1)}`;
 /** Der Plan erscheint als Karte, deshalb wird sein Rohtext im Chat ausgeblendet. */
 export const withoutPlan = (text: string) => text.split(PLAN_MARKER)[0].trimEnd();
 
-export function planningPrompt(goal: string, agents: Agent[]): string {
+/** Der Auftrag an den Agenten. Besteht die Nachricht nur aus Bildern, braucht er einen Ersatztext. */
+export const requestText = (text: string) =>
+  text ||
+  "Der Nutzer hat nur Bilder ohne Text geschickt. Sieh sie dir an und erledige, was daraus hervorgeht. Ist unklar, was zu tun ist, frag nach und ändere nichts.";
+
+export function planningPrompt(goal: string, agents: Agent[], hasImages = false): string {
   const team = agents.map(({ id, model }) => `- ${id}: ${agentName(id)} (${model.name})`).join("\n");
   return `Du koordinierst ein Team von KI-Agenten in diesem Projekt. In diesem Schritt planst du nur und änderst nichts.
 
@@ -27,7 +32,7 @@ ${PLAN_MARKER}
 \`\`\`
 
 Ist die Nachricht nur eine Frage und gibt es nichts umzusetzen, beantworte sie ohne diesen Block.
-
+${hasImages ? "\nZur Nachricht gehören die angehängten Bilder. Beim Start des Plans bekommt sie auch jeder Agent.\n" : ""}
 Nachricht des Nutzers:
 ${goal}`;
 }
@@ -41,7 +46,7 @@ export function workerPrompt(plan: PlanEntry, task: Task): string {
 
 Gesamtziel:
 ${plan.goal}
-
+${plan.images?.length ? "\nZum Gesamtziel gehören die angehängten Bilder.\n" : ""}
 Deine Aufgabe: ${task.title}
 ${task.instructions}
 ${others ? `\nDie anderen erledigen gleichzeitig:\n${others}\n` : ""}

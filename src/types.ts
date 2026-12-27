@@ -5,10 +5,15 @@ export type Agent = { id: string; model: Model };
 
 export type Task = { agent: string; title: string; instructions: string };
 
+/** Verweis auf ein gespeichertes Bild. Die Bilddaten liegen in einer eigenen Datei neben dem Chat. */
+export type ImageRef = { id: string; mimeType: string };
+
 export type PlanEntry = {
   kind: "plan";
   id: string;
   goal: string;
+  /** Bilder zum Ziel, die beim Start jeder Agent bekommt. */
+  images?: ImageRef[];
   tasks: Task[];
   status: "open" | "running" | "done" | "interrupted" | "discarded";
 };
@@ -16,7 +21,7 @@ export type PlanEntry = {
 export type ToolCall = { callId: string; name: string; status: string };
 
 export type Entry =
-  | { kind: "user"; text: string }
+  | { kind: "user"; text: string; images?: ImageRef[] }
   | { kind: "text"; agent: string; text: string }
   | { kind: "tools"; agent: string; calls: ToolCall[] }
   | { kind: "note"; text: string; error?: boolean }

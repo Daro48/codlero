@@ -19,7 +19,7 @@
       <p id="save-error" class="hint error" role="alert"></p>
     </aside>
 
-    <div class="workspace">
+    <div id="workspace" class="workspace image-area">
       <header class="topbar">
         <button
           id="sidebar-button"
@@ -134,6 +134,8 @@
 
       <form id="composer">
         <div class="composer-box">
+          <div id="image-previews" class="image-previews" role="group" aria-label="Bilder zur Nachricht" hidden></div>
+          <p id="image-hint" class="hint error image-hint" role="alert" hidden></p>
           <textarea
             id="message"
             rows="2"
@@ -142,6 +144,20 @@
           ></textarea>
           <div class="composer-bar">
             <div id="agents" role="group" aria-label="Agenten"></div>
+            <input id="image-picker" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden />
+            <button
+              id="image-add"
+              type="button"
+              class="quiet image-add"
+              aria-label="Bild hinzufügen"
+              title="Bild hinzufügen (auch mit Strg+V oder durch Hineinziehen)"
+            >
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="2" y="3" width="12" height="10" rx="2" />
+                <circle cx="5.5" cy="6.5" r="1" />
+                <path d="m2.5 12 3.5-3 2 1.5L11 7l3 3" />
+              </svg>
+            </button>
             <button id="send" type="submit" class="primary" title="Nachricht senden (Enter)">Senden</button>
             <button id="cancel" type="button" class="danger" title="Laufende Agenten anhalten" hidden>Abbrechen</button>
           </div>
@@ -149,6 +165,7 @@
       </form>
 
       <section id="terminal-panel" aria-label="Terminal" hidden></section>
+      <div id="image-drop" class="image-drop" hidden>Bilder hier ablegen</div>
     </div>
 
     <section id="files-panel" aria-label="Dateien" hidden></section>

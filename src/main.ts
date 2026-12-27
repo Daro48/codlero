@@ -2,15 +2,18 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { DEFAULT_MODEL, MAX_AGENTS, addAgent, addText, addTool, newChat, newId, repair, stopTools, titleFrom } from "./chat.ts";
-import { agentName, describeOutcome, parsePlan, planningPrompt, roundReport, workerPrompt } from "./plan.ts";
-import type { AgentEvent, Chat, ChatSummary, Entry, Model, Outcome, PlanEntry } from "./types.ts";
+import { DEFAULT_MODEL, MAX_AGENTS, addAgent, addText, addTool, newChat, newId, repair, samePath, stopTools, titleFrom } from "./chat.ts";
+import { agentName, describeOutcome, parsePlan, planningPrompt, requestText, roundReport, workerPrompt } from "./plan.ts";
+import type { AgentEvent, Chat, ChatSummary, Entry, ImageRef, Model, Outcome, PlanEntry } from "./types.ts";
 import { createFilesPanel } from "./files.ts";
 import { createGitPanel } from "./git-panel.ts";
+import { createImageInput, imageGallery, saveImages } from "./images.ts";
+import { listenForProjects } from "./open-project.ts";
 import { createTerminalPanel } from "./terminal.ts";
+import { setupSendKeys } from "./ui-keys.ts";
 import { followPanel, setupSidebar } from "./ui-layout.ts";
 import { createResizer } from "./ui-resize.ts";
-import { type PlanActions, make, renderEntry } from "./view.ts";
+import { type EntryActions, make, renderEntry } from "./view.ts";
 
 type Project = { path: string; name: string; isEmpty: boolean };
 type RepoState = { isRepo: boolean; changes: number };
@@ -22,6 +25,8 @@ type Run = {
   waiting: Set<string>;
   cancelled: boolean;
   goal: string;
+  /** Bilder, die zu einem Plan aus diesem Auftrag gehören. */
+  images: ImageRef[];
   plan?: PlanEntry;
   finished: Set<string>;
   answers: Map<string, string>;
@@ -71,6 +76,8 @@ const chats = new Map<string, Chat>([[current.id, current]]);
 const runs = new Map<string, Run>();
 const saveTimers = new Map<string, number>();
 let nodes = new Map<Entry, HTMLElement>();
+/** Texte, die sich nicht senden ließen, während schon ein anderer Chat offen war. */
+const unsent = new Map<string, string>();
 
 // --- Speichern ---
 
@@ -101,7 +108,8 @@ function touch(chat: Chat) {
 
 // --- Anzeige ---
 
-const planActions: PlanActions = {
+const entryActions: EntryActions = {
+  images: imageGallery,
   start: (plan) => void startPlan(current, plan),
   discard: (plan) => {
     plan.status = "discarded";
@@ -132,7 +140,7 @@ function update(chat: Chat, entry: Entry) {
     chatView.append(node);
     welcome.hidden = true;
   }
-  renderEntry(node, chat, entry, planActions);
+  renderEntry(node, chat, entry, entryActions);
   if (atBottom) chatView.scrollTop = chatView.scrollHeight;
 }
 
@@ -252,6 +260,18 @@ const gitPanel = createGitPanel(gitRoot, {
 });
 const terminalPanel = createTerminalPanel(terminalRoot, { projectPath: () => current.projectPath });
 const filesPanel = createFilesPanel(filesRoot, { projectPath: () => current.projectPath });
+const imageInput = createImageInput(
+  {
+    message,
+    previews: element("image-previews"),
+    hint: element("image-hint"),
+    addButton: element<HTMLButtonElement>("image-add"),
+    picker: element<HTMLInputElement>("image-picker"),
+    dropArea: element("workspace"),
+    dropMark: element("image-drop"),
+  },
+  { chatId: () => current.id },
+);
 
 /** Dateien und Git teilen sich den Platz rechts, deshalb ist immer nur eins davon offen. */
 function toggleFiles() {
@@ -296,11 +316,20 @@ function showChat(chat: Chat) {
   for (const entry of chat.entries) {
     const node = make("div");
     nodes.set(entry, node);
-    renderEntry(node, chat, entry, planActions);
+    renderEntry(node, chat, entry, entryActions);
     chatView.append(node);
   }
   chatView.scrollTop = chatView.scrollHeight;
+  imageInput.refresh();
+  restoreText();
   renderControls();
+}
+
+function restoreText() {
+  const text = unsent.get(current.id);
+  if (!text || message.value) return;
+  message.value = text;
+  unsent.delete(current.id);
 }
 
 // --- Chats ---
@@ -322,6 +351,8 @@ async function deleteChat(id: string) {
     summaries = summaries.filter((chat) => chat.id !== id);
     const deleted = chats.get(id);
     chats.delete(id);
+    unsent.delete(id);
+    imageInput.forget(id);
     if (id === current.id) showChat(newChat(deleted));
     else renderChatList();
   } catch (err) {
@@ -332,7 +363,14 @@ async function deleteChat(id: string) {
 // --- Aufträge ---
 
 function beginRun(chat: Chat, run: Pick<Run, "mode" | "goal"> & Partial<Run>): Run {
-  const full: Run = { waiting: new Set(), cancelled: false, finished: new Set(), answers: new Map(), ...run };
+  const full: Run = {
+    images: [],
+    waiting: new Set(),
+    cancelled: false,
+    finished: new Set(),
+    answers: new Map(),
+    ...run,
+  };
   runs.set(chat.id, full);
   if (chat === current) renderControls();
   return full;
@@ -347,7 +385,7 @@ function endRun(chat: Chat) {
 }
 
 function projectIsBusy(chat: Chat): boolean {
-  return [...runs.keys()].some((id) => id !== chat.id && chats.get(id)?.projectPath === chat.projectPath);
+  return [...runs.keys()].some((id) => id !== chat.id && samePath(chats.get(id)?.projectPath ?? "", chat.projectPath));
 }
 
 /** Schickt einen Auftrag ab. Wurde inzwischen abgebrochen, holt es das Abbrechen nach. */
@@ -363,42 +401,64 @@ const modelFor = (chat: Chat, agentId: string): Model => {
   return models.find(({ id }) => id === chosen.id) ?? chosen;
 };
 
+/** Ob es etwas zu senden gibt. Solange ein Bild groß zu sehen ist, gehört die Tastatur ihm. */
+function canSend(): boolean {
+  if (runs.has(current.id) || document.querySelector("dialog[open]")) return false;
+  return Boolean(message.value.trim()) || imageInput.hasImages();
+}
+
 async function sendMessage() {
-  const text = message.value.trim();
-  if (runs.has(current.id) || !text) return;
-  if (!current.projectPath && !(await chooseProject())) return;
+  if (!canSend() || !imageInput.ready()) return;
+  if (!current.projectPath) {
+    if (!(await chooseProject())) return;
+    // Während der Ordnerwahl kann sich der Chat oder die Nachricht geändert haben.
+    if (!canSend() || !imageInput.ready()) return;
+  }
   const chat = current;
   if (projectIsBusy(chat)) {
     note(chat, "In diesem Projekt arbeitet gerade schon ein anderer Chat. Bitte warte, bis er fertig ist.", true);
     return;
   }
 
-  for (const entry of chat.entries) {
-    if (entry.kind === "plan" && entry.status === "open") {
-      entry.status = "discarded";
-      update(chat, entry);
-    }
-  }
-  if (!chat.entries.some(({ kind }) => kind === "user")) chat.title = titleFrom(text);
-  add(chat, { kind: "user", text });
-  chatView.scrollTop = chatView.scrollHeight;
-  touch(chat);
+  const text = message.value.trim();
+  const newImages = imageInput.take();
+  const images: ImageRef[] = newImages.map(({ id, mimeType }) => ({ id, mimeType }));
   message.value = "";
 
   const team = chat.agents.length > 1;
   const key = `${chat.id}:lead`;
-  const run = beginRun(chat, { mode: team ? "planning" : "solo", goal: text, waiting: new Set([key]) });
-  const { id, params } = modelFor(chat, chat.agents[0].id);
-  const prompt = team ? planningPrompt(text, chat.agents) : text;
+  const goal = requestText(text);
+  const run = beginRun(chat, { mode: team ? "planning" : "solo", goal, images });
   try {
+    // Erst speichern, dann eintragen: Der Verlauf lädt die Bilder von dort.
+    await saveImages(chat.id, newImages);
+    for (const entry of chat.entries) {
+      if (entry.kind === "plan" && entry.status === "open") {
+        entry.status = "discarded";
+        // Wer einen Plan im Chat ändern lässt, meint die Bilder von vorher weiter mit.
+        run.images = [...(entry.images ?? []), ...run.images];
+        update(chat, entry);
+      }
+    }
+    if (!chat.entries.some(({ kind }) => kind === "user")) chat.title = titleFrom(text);
+    add(chat, { kind: "user", text, images });
+    if (chat === current) chatView.scrollTop = chatView.scrollHeight;
+    touch(chat);
+
+    run.waiting.add(key);
+    const { id, params } = modelFor(chat, chat.agents[0].id);
+    const prompt = team ? planningPrompt(goal, chat.agents, images.length > 0) : goal;
     await dispatch(chat, run, key, {
       text: chat.leadContext ? `${chat.leadContext}\n\n---\n\n${prompt}` : prompt,
+      images,
       model: { id, params },
       resumeId: chat.leadSession,
       readOnly: team,
     });
   } catch (err) {
-    if (chat === current && !message.value) message.value = text;
+    unsent.set(chat.id, text);
+    if (chat === current) restoreText();
+    imageInput.putBack(chat.id, newImages);
     note(chat, String(err), true);
     endRun(chat);
   }
@@ -418,7 +478,7 @@ function leadFinished(chat: Chat, run: Run) {
   if (run.mode === "planning") {
     try {
       const tasks = parsePlan(run.answers.get("lead") ?? "", chat.agents.map(({ id }) => id));
-      if (tasks) add(chat, { kind: "plan", id: newId(), goal: run.goal, tasks, status: "open" });
+      if (tasks) add(chat, { kind: "plan", id: newId(), goal: run.goal, images: run.images, tasks, status: "open" });
     } catch (err) {
       note(chat, `${err instanceof Error ? err.message : err} Bitte schick deine Nachricht noch einmal.`, true);
     }
@@ -468,6 +528,7 @@ async function startPlan(chat: Chat, plan: PlanEntry) {
     try {
       await dispatch(chat, run, key, {
         text: workerPrompt(plan, task),
+        images: plan.images ?? [],
         model: { id, params },
         worker: { planId: plan.id, agentId: task.agent },
       });
@@ -633,13 +694,19 @@ async function loadModels() {
 
 async function chooseProject(): Promise<boolean> {
   const path = await open({ directory: true, title: "Projektordner wählen" });
-  if (!path) return false;
+  return path ? openProject(path) : false;
+}
+
+/** Öffnet einen Ordner als Projekt, nach der Auswahl oder über `codlero .` im Terminal. */
+async function openProject(path: string): Promise<boolean> {
   try {
     const project = await invoke<Project>("inspect_project", { path });
     const place = { projectPath: project.path, projectName: project.name };
     localStorage.setItem(PROJECT_STORAGE, project.path);
+    if (samePath(current.projectPath, project.path)) return true;
     // Ein Verlauf gehört zu seinem Projekt, ein anderer Ordner beginnt deshalb einen neuen Chat.
-    if (current.entries.length > 0 && current.projectPath !== project.path) {
+    // Ein laufender Auftrag arbeitet im alten Chat weiter.
+    if (current.projectPath && (current.entries.length > 0 || runs.has(current.id))) {
       showChat(newChat({ ...place, agents: current.agents }));
     } else {
       Object.assign(current, place);
@@ -664,6 +731,7 @@ message.addEventListener("keydown", (event) => {
     void sendMessage();
   }
 });
+setupSendKeys(composer, message, canSend);
 cancelButton.addEventListener("click", () => void cancelRun());
 projectButton.addEventListener("click", () => void chooseProject());
 welcomeProject.addEventListener("click", async () => {
@@ -725,6 +793,7 @@ async function start() {
     if (project) Object.assign(current, { projectPath: project.path, projectName: project.name });
   }
   renderControls();
+  await listenForProjects(openProject).catch((err) => note(current, String(err), true));
 
   if (await invoke<boolean>("has_api_key")) await loadModels();
   else showKeyPanel(true);

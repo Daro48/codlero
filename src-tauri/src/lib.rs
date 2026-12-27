@@ -1,6 +1,8 @@
 mod chats;
+mod cli;
 mod files;
 mod git;
+mod images;
 mod project;
 mod remote;
 mod secrets;
@@ -117,7 +119,9 @@ fn save_chat(app: AppHandle, chat: Value) -> Result<(), String> {
 
 #[tauri::command]
 async fn delete_chat(app: AppHandle, sidecar: State<'_, Sidecar>, id: String) -> Result<(), String> {
-    chats::delete(&chats_dir(&app)?, &id)?;
+    let dir = chats_dir(&app)?;
+    chats::delete(&dir, &id)?;
+    images::delete_all(&dir, &id)?;
     sidecar
         .send_if_running(&json!({ "type": "close", "prefix": format!("{id}:") }))
         .await
@@ -201,12 +205,20 @@ struct Worker {
     agent_id: String,
 }
 
+/// Verweis auf ein gespeichertes Bild. Der MIME-Typ steht auch in der Bilddatei und kommt von dort.
+#[derive(Deserialize)]
+struct ImageRef {
+    id: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SendRequest {
     chat_id: String,
     project_path: String,
     text: String,
+    #[serde(default)]
+    images: Vec<ImageRef>,
     model: Value,
     /// Nur bei Teamarbeit gesetzt. Sonst arbeitet der erste Agent direkt im Projekt.
     worker: Option<Worker>,
@@ -235,6 +247,13 @@ async fn send_message(
             (format!("{chat_id}:lead"), PathBuf::from(project.path))
         }
     };
+    let chats = chats_dir(&app)?;
+    let images = request
+        .images
+        .iter()
+        .map(|image| images::load(&chats, chat_id, &image.id))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| format!("{err} Bitte füge das Bild neu ein und schick die Nachricht noch einmal."))?;
 
     sidecar
         .send(&json!({
@@ -244,6 +263,7 @@ async fn send_message(
             "apiKey": load_key()?,
             "model": request.model,
             "text": request.text,
+            "images": images,
             "resumeId": request.resume_id,
             "readOnly": request.read_only,
             "once": request.worker.is_some(),
@@ -257,7 +277,7 @@ async fn cancel_agent(sidecar: State<'_, Sidecar>, agent: String) -> Result<(), 
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    cli::register(tauri::Builder::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -283,6 +303,8 @@ pub fn run() {
             load_chat,
             save_chat,
             delete_chat,
+            images::save_image,
+            images::load_image,
             git_overview,
             git_init,
             git_commit,
@@ -294,6 +316,7 @@ pub fn run() {
             finish_team,
             send_message,
             cancel_agent,
+            cli::take_project_to_open,
             files::list_dir,
             files::read_file,
             terminal::terminal_open,

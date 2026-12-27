@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MAX_AGENTS, addAgent, addText, addTool, newChat, repair, titleFrom } from "../src/chat.ts";
-import { PLAN_MARKER, parsePlan, planningPrompt, withoutPlan, workerPrompt } from "../src/plan.ts";
+import { MAX_AGENTS, addAgent, addText, addTool, newChat, repair, samePath, titleFrom } from "../src/chat.ts";
+import { PLAN_MARKER, parsePlan, planningPrompt, requestText, withoutPlan, workerPrompt } from "../src/plan.ts";
 import type { Entry, PlanEntry } from "../src/types.ts";
 
 const block = (value: unknown) => `Erst so, dann so.\n\n${PLAN_MARKER}\n${JSON.stringify(value)}\n\`\`\``;
@@ -60,6 +60,40 @@ test("Aufträge nennen Ziel, Team und die Aufgaben der anderen", () => {
   const prompt = workerPrompt(plan, plan.tasks[0]);
   assert.match(prompt, /Deine Aufgabe: HTML/);
   assert.match(prompt, /Agent 2: CSS/);
+});
+
+test("Aufträge erwähnen Bilder nur, wenn welche dabei sind", () => {
+  const { agents } = newChat();
+  assert.doesNotMatch(planningPrompt("Baue eine Uhr", agents), /Bild/);
+  assert.match(planningPrompt("Baue eine Uhr", agents, true), /angehängten Bilder[\s\S]*Baue eine Uhr/);
+
+  // Pläne aus älteren Chats haben das Feld nicht.
+  const plan: PlanEntry = {
+    kind: "plan",
+    id: "p",
+    goal: "Baue eine Uhr",
+    status: "open",
+    tasks: [{ agent: "a1", title: "HTML", instructions: "Seite" }],
+  };
+  assert.doesNotMatch(workerPrompt(plan, plan.tasks[0]), /Bild/);
+  assert.doesNotMatch(workerPrompt({ ...plan, images: [] }, plan.tasks[0]), /Bild/);
+  const images = [{ id: "b1", mimeType: "image/png" }];
+  assert.match(workerPrompt({ ...plan, images }, plan.tasks[0]), /angehängten Bilder/);
+});
+
+test("eine Nachricht nur mit Bildern bekommt Titel und Ersatztext", () => {
+  assert.equal(titleFrom(""), "Bild");
+  assert.match(requestText(""), /nur Bilder/);
+  assert.equal(requestText("Hallo"), "Hallo");
+});
+
+test("vergleicht Pfade unter Windows ohne Groß- und Kleinschreibung", () => {
+  assert.ok(samePath("C:\\Projekte\\Uhr", "c:/projekte/uhr/"));
+  assert.ok(samePath("\\\\Server\\Uhr", "\\\\server\\uhr"));
+  assert.ok(!samePath("C:\\Projekte\\Uhr", "C:\\Projekte\\Uhr2"));
+  assert.ok(!samePath("", "C:\\Projekte"));
+  assert.ok(!samePath("/home/Uhr", "/home/uhr"));
+  assert.ok(samePath("/home/uhr/", "/home/uhr"));
 });
 
 test("vergibt fortlaufende Agenten bis zur Obergrenze", () => {
