@@ -2,6 +2,10 @@ import type { Agent, Outcome, PlanEntry, Task } from "./types.ts";
 
 export const PLAN_MARKER = "```codlero-plan";
 
+/** Technisch gesperrt sind solche Befehle in `sidecar/git-guard.mjs`. So versucht es ein Agent gar nicht erst. */
+const NO_COMMIT =
+  "Committe und pushe nichts, auch nicht auf Wunsch. Das entscheidet und macht allein der Entwickler, zum Beispiel im Git-Panel.";
+
 export const agentName = (id: string) => `Agent ${id.slice(1)}`;
 
 /** Der Plan erscheint als Karte, deshalb wird sein Rohtext im Chat ausgeblendet. */
@@ -14,25 +18,28 @@ export const requestText = (text: string) =>
 
 /** Der Auftrag an einen einzelnen Agenten. Er arbeitet direkt im Projektordner, den sich alle Chats teilen. */
 export function soloPrompt(goal: string, parallel: boolean): string {
-  if (!parallel) return goal;
-  return `${goal}
+  const prompt = `${goal}
 
 ---
 
-Hinweis der App: Ein anderer Chat ändert hier gleichzeitig Dateien.
+Hinweis der App: ${NO_COMMIT}`;
+  if (!parallel) return prompt;
+  return `${prompt}
+
+Ein anderer Chat ändert hier gleichzeitig Dateien.
 - Lies jede Datei direkt vor dem Ändern neu.
 - Nimm fremde Änderungen nicht zurück, auch wenn sie unerwartet sind.
 - Nutze keine Git-Befehle, die den Arbeitsstand verändern (reset, checkout, stash, clean).`;
 }
 
-/** Was der Start eines Plans am Git-Stand des Projekts ändert. */
+/** Womit die Agenten eines Plans beginnen und was am Ende im Projekt ankommt. */
 export function startHint({ isRepo, changes }: { isRepo: boolean; changes: number }, parallel: boolean): string {
-  const half = parallel ? " Hier arbeitet gerade ein anderer Chat, darunter können also halbfertige Änderungen von ihm sein." : "";
-  if (!isRepo) return `Beim Start wird in diesem Ordner Git eingerichtet und der aktuelle Stand gesichert.${half}`;
-  if (changes) return `Beim Start werden die offenen Änderungen (${changes}) zuerst als Commit gesichert.${half}`;
-  const text = "Die Ergebnisse werden am Ende als Commits in deinen aktuellen Branch übernommen.";
-  if (!parallel) return text;
-  return `${text} Hier arbeitet gerade ein anderer Chat. Ändert er bis zum Start noch Dateien, werden auch halbfertige Änderungen als Commit gesichert.`;
+  const parts = [];
+  if (!isRepo) parts.push("Beim Start wird in diesem Ordner Git eingerichtet.");
+  else if (changes) parts.push(`Die Agenten beginnen mit dem aktuellen Stand samt offener Änderungen (${changes}).`);
+  if (parallel) parts.push("Hier arbeitet gerade ein anderer Chat, darunter können also halbfertige Änderungen von ihm sein.");
+  parts.push("Die Ergebnisse landen als offene Änderungen im Projektordner. Committen und pushen kannst nur du.");
+  return parts.join(" ");
 }
 
 export function planningPrompt(goal: string, agents: Agent[], hasImages = false): string {
@@ -47,6 +54,7 @@ Sieh dir das Projekt an, soweit nötig. Teile die Arbeit dann so auf, dass alle 
 - Zwei Agenten dürfen nicht dieselbe Datei ändern, sonst entstehen Konflikte beim Zusammenführen.
 - Lege gemeinsame Schnittstellen (Dateinamen, Funktionen, Datenformate) in den Aufgaben genau fest.
 - Ist die Arbeit zu klein zum Aufteilen, gib nur einem Agenten eine Aufgabe.
+- Plane kein Committen und kein Pushen ein. Das entscheidet und macht allein der Entwickler.
 
 Erkläre den Plan zuerst in wenigen Sätzen. Beende die Antwort dann mit genau einem Block in dieser Form:
 
@@ -73,7 +81,7 @@ ${plan.images?.length ? "\nZum Gesamtziel gehören die angehängten Bilder.\n" :
 Deine Aufgabe: ${task.title}
 ${task.instructions}
 ${others ? `\nDie anderen erledigen gleichzeitig:\n${others}\n` : ""}
-Bleib bei deiner Aufgabe und ändere keine Dateien, die zu den anderen gehören. Arbeite nur in deinem aktuellen Ordner. Committen und Zusammenführen übernimmt die App. Fasse am Ende kurz zusammen, was du gemacht hast.`;
+Bleib bei deiner Aufgabe und ändere keine Dateien, die zu den anderen gehören. Arbeite nur in deinem aktuellen Ordner. ${NO_COMMIT} Das Zusammenführen übernimmt die App. Fasse am Ende kurz zusammen, was du gemacht hast.`;
 }
 
 /**
@@ -122,7 +130,7 @@ export function describeOutcome({ agentId, status, branch, files, message }: Out
   const list = files.length > 5 ? `${files.slice(0, 5).join(", ")} und ${files.length - 5} weitere` : files.join(", ");
   switch (status) {
     case "merged":
-      return `${name}: ins Projekt übernommen (${list})`;
+      return `${name}: ins Projekt übernommen, noch ohne Commit (${list})`;
     case "unchanged":
       return `${name}: keine Dateien geändert`;
     case "conflict":

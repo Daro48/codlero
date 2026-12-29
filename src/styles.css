@@ -249,6 +249,23 @@ textarea:where(:not(.xterm-helper-textarea)) {
   letter-spacing: -0.01em;
 }
 
+.new-chat {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+
+#new-chat {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+#split-button {
+  flex: none;
+  padding-inline: 9px;
+}
+
 #chat-list {
   flex: 1;
   min-height: 0;
@@ -282,12 +299,17 @@ textarea:where(:not(.xterm-helper-textarea)) {
   background: var(--blue-soft);
 }
 
-#chat-list li.active::before {
+/* Rot ist der aktive Chat, grau sind die Chats, die daneben offen sind. */
+#chat-list li.visible::before {
   content: "";
   position: absolute;
   inset: 8px auto 8px 0;
   width: 3px;
   border-radius: 3px;
+  background: var(--handle);
+}
+
+#chat-list li.active::before {
   background: var(--accent-text);
 }
 
@@ -330,9 +352,18 @@ textarea:where(:not(.xterm-helper-textarea)) {
   animation: pulse 1s ease-in-out infinite alternate;
 }
 
+.chat-beside,
 .chat-delete {
   padding: 4px 8px;
   color: var(--muted);
+  opacity: 0;
+}
+
+.chat-beside {
+  padding-inline: 4px;
+}
+
+.chat-beside:disabled {
   opacity: 0;
 }
 
@@ -340,11 +371,16 @@ textarea:where(:not(.xterm-helper-textarea)) {
   visibility: hidden;
 }
 
-li:hover .chat-delete,
-.chat-open:focus-visible + .chat-delete,
+li:hover :is(.chat-beside:enabled, .chat-delete),
+.chat-open:focus-visible ~ :is(.chat-beside:enabled, .chat-delete),
+.chat-beside:focus-visible,
 .chat-delete:focus-visible,
 .chat-delete[data-confirm] {
   opacity: 1;
+}
+
+li:hover .chat-beside:disabled {
+  opacity: 0.4;
 }
 
 .chat-delete[data-confirm] {
@@ -445,10 +481,71 @@ li:hover .chat-delete,
   max-width: 420px;
 }
 
+/* Chatbereiche nebeneinander. Wird es zu eng, scrollt die Reihe seitlich. */
+
+#panes {
+  flex: 1;
+  /* Verlauf und Eingabe behalten ihre Mindesthöhe, vorher wird das Terminal kleiner. */
+  min-height: min-content;
+  display: flex;
+  overflow: auto hidden;
+}
+
+.pane {
+  flex: 1 1 0;
+  min-width: min(300px, 100%);
+  display: flex;
+  flex-direction: column;
+}
+
+.pane + .pane {
+  border-left: 1px solid var(--border);
+}
+
+.pane:only-child .pane-head {
+  display: none;
+}
+
+.pane-head {
+  flex: none;
+  height: 36px;
+  padding: 0 4px 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.pane-active .pane-head {
+  box-shadow: inset 0 2px var(--accent-text);
+  color: var(--text);
+}
+
+.pane-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pane-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 17px;
+}
+
 /* Verlauf */
 
-#chat {
-  flex: 1;
+.chat-view {
+  flex: 1 1 0;
   min-height: 80px;
   padding: 24px 10px;
   display: flex;
@@ -478,7 +575,7 @@ li:hover .chat-delete,
 }
 
 /* Auf der Startansicht ist das Bild deutlich zu sehen, der Text ist dort schmaler. */
-#chat:has(#welcome:not([hidden])) {
+.chat-view:has(.welcome:not([hidden])) {
   --veil-column: color-mix(in srgb, var(--bg) 84%, transparent);
   --veil-side: transparent;
   --veil-width: 540px;
@@ -486,28 +583,28 @@ li:hover .chat-delete,
 
 /* Hier fehlt der Schleier oder das Bild stört nur. */
 @media print, (forced-colors: active) {
-  #chat {
+  .chat-view {
     background-image: none;
   }
 }
 
-#chat:focus-visible {
+.chat-view:focus-visible {
   outline-offset: -2px;
 }
 
-#chat > * {
+.chat-view > * {
   flex: none;
   width: 100%;
   max-width: var(--column);
   margin-inline: auto;
 }
 
-#chat > #welcome {
+.chat-view > .welcome {
   max-width: 520px;
   margin-block: auto;
 }
 
-#welcome h1 {
+.welcome h1 {
   margin: 0 0 20px;
   font-size: 26px;
   line-height: 1.25;
@@ -576,7 +673,7 @@ li:hover .chat-delete,
 }
 
 /* Rechtsbündig an der Lesespalte, auch wenn der Verlauf breiter ist. */
-#chat > .message.user {
+.chat-view > .message.user {
   width: fit-content;
   max-width: min(85%, 640px);
   margin-inline: auto max(0px, (100% - var(--column)) / 2);
@@ -800,7 +897,7 @@ code {
 
 /* Anfragen der Agenten. Der Inhalt bringt sein eigenes Aussehen mit. */
 
-#approvals {
+.approvals {
   flex: none;
   min-width: 0;
   padding-inline: 20px;
@@ -808,7 +905,7 @@ code {
 
 /* Eingabe und Agenten */
 
-#composer {
+.composer {
   flex: none;
   padding: 0 20px 14px;
 }
@@ -823,12 +920,12 @@ code {
 }
 
 /* Der Rahmen der ganzen Fläche zeigt den Fokus des Textfelds. */
-.composer-box:has(#message:focus) {
+.composer-box:has(.message-input:focus) {
   border-color: var(--blue);
   outline: 1px solid var(--blue);
 }
 
-#message {
+.composer .message-input {
   display: block;
   width: 100%;
   padding: 11px 14px 4px;
@@ -849,7 +946,7 @@ code {
   min-width: 84px;
 }
 
-#agents {
+.agents {
   flex: 1;
   min-width: 0;
   max-height: 104px;
@@ -864,7 +961,7 @@ code {
   scrollbar-width: thin;
 }
 
-#agents .hint {
+.agents .hint {
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -1152,17 +1249,30 @@ code {
     width: clamp(150px, var(--size, 176px), 32vw);
   }
 
-  #chat {
+  .chat-view {
     padding: 18px 2px;
   }
 
-  #approvals {
+  .approvals {
     padding-inline: 12px;
   }
 
-  #composer {
+  .composer {
     padding: 0 12px 12px;
   }
+}
+
+/* Nebeneinander ist es in jedem Fenster eng. */
+.pane:not(:only-child) .chat-view {
+  padding-inline: 2px;
+}
+
+.pane:not(:only-child) .approvals {
+  padding: 0 12px 8px;
+}
+
+.pane:not(:only-child) .composer {
+  padding: 0 12px 12px;
 }
 
 @media (max-height: 560px) {
@@ -1170,11 +1280,11 @@ code {
     height: clamp(100px, var(--size, 34vh), 80vh);
   }
 
-  #chat {
+  .pane .chat-view {
     padding-block: 8px;
   }
 
-  #agents {
+  .agents {
     max-height: 72px;
   }
 

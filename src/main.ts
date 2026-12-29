@@ -2,7 +2,21 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { DEFAULT_MODEL, MAX_AGENTS, addAgent, addText, addTool, newChat, newId, repair, samePath, stopTools, titleFrom } from "./chat.ts";
+import {
+  DEFAULT_MODEL,
+  MAX_AGENTS,
+  MAX_PANES,
+  addAgent,
+  addText,
+  addTool,
+  newChat,
+  newId,
+  repair,
+  samePath,
+  savedPanes,
+  stopTools,
+  titleFrom,
+} from "./chat.ts";
 import {
   agentName,
   describeOutcome,
@@ -18,8 +32,9 @@ import type { AgentEvent, Chat, ChatSummary, Entry, ImageRef, Model, Outcome, Pl
 import { createApprovals } from "./approvals.ts";
 import { createFilesPanel } from "./files.ts";
 import { createGitPanel } from "./git-panel.ts";
-import { createImageInput, imageGallery, saveImages } from "./images.ts";
+import { blockStrayDrops, forgetImages, imageGallery, putBackImages, saveImages } from "./images.ts";
 import { listenForProjects } from "./open-project.ts";
+import { type Pane, createPane } from "./pane.ts";
 import { createTerminalPanel } from "./terminal.ts";
 import { setupSendKeys } from "./ui-keys.ts";
 import { followPanel, setupSidebar } from "./ui-layout.ts";
@@ -45,8 +60,12 @@ type Run = {
 
 const KEY_PAGE = "https://cursor.com/dashboard/integrations";
 const PROJECT_STORAGE = "codlero.project";
+/** Der Chat im aktiven Bereich. */
 const CHAT_STORAGE = "codlero.chat";
+/** Die Chats aller Bereiche von links nach rechts. */
+const PANES_STORAGE = "codlero.panes";
 const SAVE_DELAY = 400;
+const PANES_FULL = `Mehr als ${MAX_PANES} Chats passen nicht nebeneinander`;
 const PARALLEL_NOTE = "Ein anderer Chat arbeitet gerade im selben Projekt.";
 
 function element<T extends HTMLElement>(id: string): T {
@@ -56,17 +75,10 @@ function element<T extends HTMLElement>(id: string): T {
 }
 
 const chatList = element("chat-list");
-const chatView = element("chat");
-const welcome = element("welcome");
-const agentBar = element("agents");
-const composer = element<HTMLFormElement>("composer");
-const message = element<HTMLTextAreaElement>("message");
-const sendButton = element<HTMLButtonElement>("send");
-const cancelButton = element<HTMLButtonElement>("cancel");
+const panesRoot = element("panes");
+const splitButton = element<HTMLButtonElement>("split-button");
 const projectButton = element<HTMLButtonElement>("project-button");
 const projectLabel = element("project-name");
-const projectHint = element("project-hint");
-const welcomeProject = element<HTMLButtonElement>("welcome-project");
 const terminalRoot = element("terminal-panel");
 const filesRoot = element("files-panel");
 const gitRoot = element("git-panel");
@@ -83,15 +95,26 @@ const keyStatus = element("key-status");
 let summaries: ChatSummary[] = [];
 let models: Model[] = [];
 let modelError = "";
-let current: Chat = newChat();
-const chats = new Map<string, Chat>([[current.id, current]]);
+const chats = new Map<string, Chat>();
 const runs = new Map<string, Run>();
 const saveTimers = new Map<string, number>();
-let nodes = new Map<Entry, HTMLElement>();
 /** Getippte, noch nicht gesendete Texte der Chats, die gerade nicht offen sind. */
 const drafts = new Map<string, string>();
 /** Zählt mit, welcher Chat zuletzt geöffnet werden sollte. */
 let opening = 0;
+
+const approvals = createApprovals({
+  agentLabel: (key) => agentName(agentOf(key)),
+  changed: renderChatList,
+});
+
+/** Die Bereiche von links nach rechts. Einer ist aktiv, nach ihm richten sich Kopfzeile, Terminal, Dateien und Git. */
+const panes: Pane[] = [buildPane(newChat())];
+let active = panes[0];
+panesRoot.append(active.root);
+
+/** Der Bereich, in dem ein Chat gerade zu sehen ist. */
+const paneOf = (chatId: string): Pane | undefined => panes.find(({ chat }) => chat.id === chatId);
 
 // --- Speichern ---
 
@@ -111,50 +134,61 @@ function scheduleSave(chat: Chat) {
   saveTimers.set(chat.id, window.setTimeout(() => void saveNow(chat), SAVE_DELAY));
 }
 
+/** Merkt sich, welche Chats nebeneinander offen sind. */
+function storePanes() {
+  localStorage.setItem(CHAT_STORAGE, active.chat.id);
+  localStorage.setItem(PANES_STORAGE, JSON.stringify(panes.map(({ chat }) => chat.id)));
+}
+
 function touch(chat: Chat) {
   chat.updatedAt = Date.now();
-  if (chat === current) localStorage.setItem(CHAT_STORAGE, chat.id);
   const { id, title, projectName, updatedAt } = chat;
   summaries = [{ id, title, projectName, updatedAt }, ...summaries.filter((other) => other.id !== id)];
   renderChatList();
+  renderPaneHeads();
   scheduleSave(chat);
 }
 
 // --- Anzeige ---
 
-const entryActions: EntryActions = {
+async function gitHint(chat: Chat): Promise<string> {
+  try {
+    const state = await invoke<RepoState>("repo_state", { projectPath: chat.projectPath });
+    return startHint(state, projectIsBusy(chat));
+  } catch (err) {
+    return String(err);
+  }
+}
+
+const actionsFor = (chat: Chat): EntryActions => ({
   images: imageGallery,
-  start: (plan) => void startPlan(current, plan),
+  start: (plan) => void startPlan(chat, plan),
   discard: (plan) => {
     plan.status = "discarded";
-    update(current, plan);
+    update(chat, plan);
   },
-  merge: (plan) => void mergeInterrupted(current, plan),
-  gitHint: async () => {
-    const chat = current;
-    try {
-      const state = await invoke<RepoState>("repo_state", { projectPath: chat.projectPath });
-      return startHint(state, projectIsBusy(chat));
-    } catch (err) {
-      return String(err);
-    }
-  },
-};
+  merge: (plan) => void mergeInterrupted(chat, plan),
+  gitHint: () => gitHint(chat),
+});
+
+const isAtBottom = (view: HTMLElement) => view.scrollHeight - view.scrollTop - view.clientHeight < 60;
 
 /** Zeichnet einen Eintrag neu oder hängt ihn an, falls sein Chat gerade offen ist. */
 function update(chat: Chat, entry: Entry) {
   scheduleSave(chat);
-  if (chat !== current) return;
-  const atBottom = chatView.scrollHeight - chatView.scrollTop - chatView.clientHeight < 60;
+  const pane = paneOf(chat.id);
+  if (!pane) return;
+  const { view, nodes, welcome } = pane;
+  const atBottom = isAtBottom(view);
   let node = nodes.get(entry);
   if (!node) {
     node = make("div");
     nodes.set(entry, node);
-    chatView.append(node);
+    view.append(node);
     welcome.hidden = true;
   }
-  renderEntry(node, chat, entry, entryActions);
-  if (atBottom) chatView.scrollTop = chatView.scrollHeight;
+  renderEntry(node, chat, entry, actionsFor(chat));
+  if (atBottom) view.scrollTop = view.scrollHeight;
 }
 
 function add(chat: Chat, entry: Entry) {
@@ -173,16 +207,26 @@ function renderChatList() {
       const item = make("li");
       const busy = runs.has(id);
       const work = approvals.waiting(id) ? "Wartet auf deine Erlaubnis" : "Arbeitet …";
+      const visible = Boolean(paneOf(id));
       item.dataset.id = id;
-      item.classList.toggle("active", id === current.id);
+      item.classList.toggle("active", id === active.chat.id);
+      item.classList.toggle("visible", visible);
       item.classList.toggle("busy", busy);
       const openButton = make("button", "chat-open");
       openButton.type = "button";
       openButton.title = title;
-      if (id === current.id) openButton.setAttribute("aria-current", "true");
+      if (id === active.chat.id) openButton.setAttribute("aria-current", "true");
       const place = [busy ? work : "", projectName].filter(Boolean).join(" · ");
       openButton.append(make("span", "chat-title", title), make("span", "hint", place));
-      openButton.addEventListener("click", () => void openChat(id));
+      openButton.addEventListener("click", (event) => void openChat(id, event.ctrlKey));
+
+      const beside = make("button", "chat-beside", "◫");
+      beside.type = "button";
+      beside.title = panes.length < MAX_PANES ? "Daneben öffnen (Strg+Klick)" : PANES_FULL;
+      beside.setAttribute("aria-label", `Chat „${title}“ daneben öffnen`);
+      beside.hidden = visible;
+      beside.disabled = panes.length >= MAX_PANES;
+      beside.addEventListener("click", () => void openChat(id, true));
 
       const remove = make("button", "chat-delete", "×");
       remove.type = "button";
@@ -200,7 +244,7 @@ function renderChatList() {
         remove.textContent = "×";
         remove.setAttribute("aria-label", `Chat „${title}“ löschen`);
       });
-      item.append(openButton, remove);
+      item.append(openButton, beside, remove);
       return item;
     }),
   );
@@ -210,13 +254,14 @@ function renderChatList() {
 }
 
 /** Der geklickte Knopf ist nach dem Neuzeichnen weg, der Fokus bleibt so trotzdem in der Leiste. */
-function focusAgents() {
+function focusAgents({ agentBar }: Pane) {
   [...agentBar.querySelectorAll<HTMLElement>("select, .plus:enabled")].at(-1)?.focus();
 }
 
-function renderAgents() {
-  const busy = runs.has(current.id);
-  const chips = current.agents.map((agent) => {
+function renderAgents(pane: Pane) {
+  const { chat, agentBar } = pane;
+  const busy = runs.has(chat.id);
+  const chips = chat.agents.map((agent) => {
     const chip = make("div", "agent-chip");
     const select = make("select");
     select.title = `Modell für ${agentName(agent.id)}`;
@@ -225,20 +270,20 @@ function renderAgents() {
     select.disabled = busy;
     select.addEventListener("change", () => {
       agent.model = options.find(({ id }) => id === select.value) ?? agent.model;
-      scheduleSave(current);
+      scheduleSave(chat);
     });
     chip.append(make("span", "", agentName(agent.id)), select);
 
-    if (current.agents.length > 1) {
+    if (chat.agents.length > 1) {
       const remove = make("button", "quiet", "×");
       remove.type = "button";
       remove.title = `${agentName(agent.id)} entfernen`;
       remove.disabled = busy;
       remove.addEventListener("click", () => {
-        current.agents = current.agents.filter((other) => other !== agent);
-        scheduleSave(current);
-        renderAgents();
-        focusAgents();
+        chat.agents = chat.agents.filter((other) => other !== agent);
+        scheduleSave(chat);
+        renderAgents(pane);
+        focusAgents(pane);
       });
       chip.append(remove);
     }
@@ -247,14 +292,14 @@ function renderAgents() {
 
   const plus = make("button", "plus", "+");
   plus.type = "button";
-  plus.title = current.agents.length < MAX_AGENTS ? "Agent hinzufügen" : `Mehr als ${MAX_AGENTS} Agenten gehen nicht`;
+  plus.title = chat.agents.length < MAX_AGENTS ? "Agent hinzufügen" : `Mehr als ${MAX_AGENTS} Agenten gehen nicht`;
   plus.setAttribute("aria-label", "Agent hinzufügen");
-  plus.disabled = busy || current.agents.length >= MAX_AGENTS;
+  plus.disabled = busy || chat.agents.length >= MAX_AGENTS;
   plus.addEventListener("click", () => {
-    current.agents = addAgent(current.agents);
-    scheduleSave(current);
-    renderAgents();
-    focusAgents();
+    chat.agents = addAgent(chat.agents);
+    scheduleSave(chat);
+    renderAgents(pane);
+    focusAgents(pane);
   });
   agentBar.replaceChildren(...chips, plus);
 
@@ -263,8 +308,8 @@ function renderAgents() {
     retry.type = "button";
     retry.addEventListener("click", () => void loadModels());
     agentBar.append(make("span", "hint error", modelError), retry);
-  } else if (current.agents.length > 1) {
-    agentBar.append(make("span", "hint", `${agentName(current.agents[0].id)} koordiniert und arbeitet mit.`));
+  } else if (chat.agents.length > 1) {
+    agentBar.append(make("span", "hint", `${agentName(chat.agents[0].id)} koordiniert und arbeitet mit.`));
   }
 }
 
@@ -274,29 +319,12 @@ function agentOf(key: string): string {
   return worker ?? chats.get(chatId)?.agents[0].id ?? "a1";
 }
 
-const approvals = createApprovals(element("approvals"), {
-  chatId: () => current.id,
-  agentLabel: (key) => agentName(agentOf(key)),
-  changed: renderChatList,
-});
 const gitPanel = createGitPanel(gitRoot, {
-  projectPath: () => current.projectPath,
-  projectBusy: () => runs.has(current.id) || projectIsBusy(current),
+  projectPath: () => active.chat.projectPath,
+  projectBusy: () => runs.has(active.chat.id) || projectIsBusy(active.chat),
 });
-const terminalPanel = createTerminalPanel(terminalRoot, { projectPath: () => current.projectPath });
-const filesPanel = createFilesPanel(filesRoot, { projectPath: () => current.projectPath });
-const imageInput = createImageInput(
-  {
-    message,
-    previews: element("image-previews"),
-    hint: element("image-hint"),
-    addButton: element<HTMLButtonElement>("image-add"),
-    picker: element<HTMLInputElement>("image-picker"),
-    dropArea: element("workspace"),
-    dropMark: element("image-drop"),
-  },
-  { chatId: () => current.id },
-);
+const terminalPanel = createTerminalPanel(terminalRoot, { projectPath: () => active.chat.projectPath });
+const filesPanel = createFilesPanel(filesRoot, { projectPath: () => active.chat.projectPath });
 
 /** Dateien und Git teilen sich den Platz rechts, deshalb ist immer nur eins davon offen. */
 function toggleFiles() {
@@ -315,90 +343,209 @@ function renderShared() {
   filesPanel.refresh();
   keySave.disabled = keyDelete.disabled = runs.size > 0;
   renderChatList();
-  for (const hint of chatView.querySelectorAll(".git-hint")) {
-    void entryActions.gitHint().then((text) => (hint.textContent = text));
+  renderPaneHeads();
+  for (const { chat, view } of panes) {
+    for (const hint of view.querySelectorAll(".git-hint")) {
+      void gitHint(chat).then((text) => (hint.textContent = text));
+    }
   }
 }
 
-/** Nach einer Änderung am Auftrag eines Chats. Im Hintergrund bleibt die Bedienung des offenen Chats unberührt. */
+/** Nach einer Änderung am Auftrag eines Chats. Die Bedienung der anderen Bereiche bleibt unberührt. */
 function renderRun(chat: Chat) {
-  if (chat === current) renderControls();
+  const pane = paneOf(chat.id);
+  if (pane) renderControls(pane);
   else renderShared();
 }
 
-function renderControls() {
+/** Titel und Zustand über jedem Bereich. Bei nur einem Bereich blendet das CSS sie aus. */
+function renderPaneHeads() {
+  for (const pane of panes) {
+    const { chat, root, head, title } = pane;
+    root.classList.toggle("pane-active", pane === active);
+    root.setAttribute("aria-label", `Chat „${chat.title}“`);
+    head.classList.toggle("busy", runs.has(chat.id));
+    title.textContent = chat.title;
+    title.title = [chat.title, chat.projectPath].filter(Boolean).join("\n");
+  }
+}
+
+/** Zeichnet, was sich nach dem aktiven Bereich richtet. */
+function renderActive() {
+  const { chat } = active;
+  const busy = runs.has(chat.id);
   terminalPanel.refresh();
-  const run = runs.get(current.id);
-  sendButton.hidden = Boolean(run);
-  cancelButton.hidden = !run;
-  cancelButton.disabled = !run || run.cancelled || run.mode === "merging";
-  projectButton.disabled = Boolean(run);
-  projectLabel.textContent = current.projectName || "Projektordner wählen";
-  const projectTip = run ? "Solange Agenten arbeiten, lässt sich der Ordner nicht wechseln." : "Anderen Ordner wählen";
-  projectButton.title = current.projectPath ? `${current.projectPath}\n${projectTip}` : "Ordner wählen, in dem die Agenten arbeiten";
-  welcomeProject.hidden = Boolean(current.projectPath);
-  projectHint.textContent = current.projectPath
-    ? `„${current.projectName}“ ist ausgewählt.`
-    : "In diesem Ordner arbeiten die Agenten. Er darf auch leer sein.";
-  element("project-step").classList.toggle("done", Boolean(current.projectPath));
-  renderAgents();
+  projectButton.disabled = busy;
+  projectLabel.textContent = chat.projectName || "Projektordner wählen";
+  const projectTip = busy ? "Solange Agenten arbeiten, lässt sich der Ordner nicht wechseln." : "Anderen Ordner wählen";
+  projectButton.title = chat.projectPath ? `${chat.projectPath}\n${projectTip}` : "Ordner wählen, in dem die Agenten arbeiten";
+  splitButton.disabled = panes.length >= MAX_PANES;
+  splitButton.title = splitButton.disabled ? PANES_FULL : "Neuen Chat daneben öffnen";
+  storePanes();
   renderShared();
 }
 
-/** Hebt den Text des offenen Chats auf, bevor ein anderer erscheint. */
-function keepDraft() {
-  const { id, title, projectName, updatedAt, entries } = current;
+/** Zeichnet die Bedienung eines Bereichs und alles, was davon abhängt. */
+function renderControls(pane: Pane) {
+  const { chat, sendButton, cancelButton } = pane;
+  const run = runs.get(chat.id);
+  sendButton.hidden = Boolean(run);
+  cancelButton.hidden = !run;
+  cancelButton.disabled = !run || run.cancelled || run.mode === "merging";
+  pane.projectButton.hidden = Boolean(chat.projectPath);
+  pane.projectHint.textContent = chat.projectPath
+    ? `„${chat.projectName}“ ist ausgewählt.`
+    : "In diesem Ordner arbeiten die Agenten. Er darf auch leer sein.";
+  pane.projectStep.classList.toggle("done", Boolean(chat.projectPath));
+  renderAgents(pane);
+  if (pane === active) renderActive();
+  else renderShared();
+}
+
+/** Hebt den Text eines Bereichs auf, bevor dort ein anderer Chat erscheint oder der Bereich verschwindet. */
+function keepDraft({ chat, message, images }: Pane) {
+  const { id, title, projectName, updatedAt, entries } = chat;
   // Ein gerade gelöschter Chat braucht nichts mehr.
   if (!chats.has(id)) return;
   if (message.value) drafts.set(id, message.value);
   if (entries.length > 0 || runs.has(id)) return;
   // Ohne Nachricht ist der Chat nicht gespeichert. Über die Liste kommt man trotzdem zum Entwurf zurück.
   const others = summaries.filter((other) => other.id !== id);
-  const started = Boolean(message.value.trim()) || imageInput.hasImages();
+  const started = Boolean(message.value.trim()) || images.hasImages();
   summaries = started ? [{ id, title, projectName, updatedAt }, ...others] : others;
 }
 
-function showChat(chat: Chat) {
+/** Zeigt einen Chat in einem Bereich an Stelle des bisherigen. */
+function showChat(chat: Chat, pane = active) {
   opening++;
-  keepDraft();
-  current = chat;
-  chats.set(chat.id, chat);
-  localStorage.setItem(CHAT_STORAGE, chat.id);
-  nodes = new Map();
-  chatView.replaceChildren(welcome);
+  keepDraft(pane);
+  pane.chat = chat;
+  fillPane(pane);
+}
+
+/** Zeichnet einen Bereich für seinen Chat ganz neu. */
+function fillPane(pane: Pane) {
+  const { chat, view, welcome, message } = pane;
+  pane.nodes = new Map();
+  view.replaceChildren(welcome);
   welcome.hidden = chat.entries.length > 0;
+  const actions = actionsFor(chat);
   for (const entry of chat.entries) {
     const node = make("div");
-    nodes.set(entry, node);
-    renderEntry(node, chat, entry, entryActions);
-    chatView.append(node);
+    pane.nodes.set(entry, node);
+    renderEntry(node, chat, entry, actions);
+    view.append(node);
   }
-  chatView.scrollTop = chatView.scrollHeight;
-  imageInput.refresh();
+  chats.set(chat.id, chat);
+  pane.images.refresh();
   approvals.refresh();
   message.value = drafts.get(chat.id) ?? "";
   drafts.delete(chat.id);
-  renderControls();
+  renderControls(pane);
+  view.scrollTop = view.scrollHeight;
 }
 
 /** Legt einen Text nach einem Fehler in seinen Chat zurück, vor das, was dort inzwischen getippt ist. */
 function putBackText(chat: Chat, text: string) {
   const join = (typed = "") => [text, typed].filter(Boolean).join("\n\n");
-  if (chat === current) message.value = join(message.value);
+  const message = paneOf(chat.id)?.message;
+  if (message) message.value = join(message.value);
   else drafts.set(chat.id, join(drafts.get(chat.id)));
+}
+
+// --- Bereiche nebeneinander ---
+
+/** Baut einen Bereich mit seiner Bedienung. Er ist danach noch nicht zu sehen. */
+function buildPane(chat: Chat): Pane {
+  const pane = createPane(chat, approvals);
+  chats.set(chat.id, chat);
+  // Wer einen Bereich schließt, arbeitet nicht darin weiter.
+  const enter = ({ target }: Event) => {
+    if (!pane.closeButton.contains(target as Node)) activate(pane);
+  };
+  pane.root.addEventListener("pointerdown", enter);
+  pane.root.addEventListener("focusin", enter);
+  pane.composer.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void sendMessage(pane);
+  });
+  pane.message.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      void sendMessage(pane);
+    }
+  });
+  pane.cancelButton.addEventListener("click", () => void cancelRun(pane));
+  pane.projectButton.addEventListener("click", async () => {
+    if (await chooseProject(pane)) pane.message.focus();
+  });
+  pane.closeButton.addEventListener("click", () => closePane(pane));
+  return pane;
+}
+
+function activate(pane: Pane) {
+  if (pane === active || !panes.includes(pane)) return;
+  active = pane;
+  renderActive();
+}
+
+/** Ändert die Aufteilung. Verläufe, die am Ende stehen, bleiben dort, auch wenn der Text neu umbricht. */
+function rearrange(change: () => void) {
+  const atBottom = panes.map(({ view }) => view).filter(isAtBottom);
+  change();
+  for (const view of atBottom) view.scrollTop = view.scrollHeight;
+}
+
+/** Öffnet einen Chat rechts neben dem aktiven. */
+function addPane(chat: Chat) {
+  if (panes.length >= MAX_PANES) return;
+  opening++;
+  const pane = buildPane(chat);
+  rearrange(() => {
+    active.root.after(pane.root);
+    panes.splice(panes.indexOf(active) + 1, 0, pane);
+    active = pane;
+    fillPane(pane);
+  });
+  pane.root.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+/** Schließt einen Bereich. Sein Chat bleibt in der Liste, ein laufender Auftrag arbeitet weiter. */
+function closePane(pane: Pane) {
+  if (panes.length < 2) return;
+  keepDraft(pane);
+  const hadFocus = pane.root.contains(document.activeElement);
+  const index = panes.indexOf(pane);
+  rearrange(() => {
+    panes.splice(index, 1);
+    pane.remove();
+    if (pane === active) active = panes[Math.min(index, panes.length - 1)];
+    renderActive();
+  });
+  if (hadFocus) active.message.focus();
 }
 
 // --- Chats ---
 
-async function openChat(id: string) {
+/** Zeigt einen Chat im aktiven Bereich oder daneben. Ist er schon zu sehen, wird sein Bereich aktiv. */
+async function openChat(id: string, beside = false) {
   const request = ++opening;
-  if (id === current.id) return;
+  const pane = active;
+  const visible = paneOf(id);
+  if (visible) {
+    activate(visible);
+    visible.root.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return;
+  }
+  if (beside && panes.length >= MAX_PANES) return;
   try {
     const chat = chats.get(id) ?? repair(await invoke<Chat>("load_chat", { id }));
-    // Während des Ladens kann schon ein anderer Chat gewählt worden sein.
-    if (request === opening) showChat(chat);
+    // Während des Ladens kann ein anderer Chat gewählt oder der Bereich geschlossen worden sein.
+    if (request !== opening || !panes.includes(pane)) return;
+    if (beside) addPane(chat);
+    else showChat(chat, pane);
   } catch (err) {
-    note(current, String(err), true);
+    note(active.chat, String(err), true);
   }
 }
 
@@ -412,12 +559,14 @@ async function deleteChat(id: string) {
     const deleted = chats.get(id);
     chats.delete(id);
     drafts.delete(id);
-    imageInput.forget(id);
+    forgetImages(id);
     approvals.clear(id);
-    if (id === current.id) showChat(newChat(deleted));
-    else renderChatList();
+    const pane = paneOf(id);
+    if (!pane) renderChatList();
+    else if (panes.length > 1) closePane(pane);
+    else showChat(newChat(deleted));
   } catch (err) {
-    note(current, String(err), true);
+    note(active.chat, String(err), true);
   }
 }
 
@@ -465,23 +614,23 @@ const modelFor = (chat: Chat, agentId: string): Model => {
 };
 
 /** Ob es etwas zu senden gibt. Solange ein Bild groß zu sehen ist, gehört die Tastatur ihm. */
-function canSend(): boolean {
-  if (runs.has(current.id) || document.querySelector("dialog[open]")) return false;
-  return Boolean(message.value.trim()) || imageInput.hasImages();
+function canSend({ chat, message, images }: Pane): boolean {
+  if (runs.has(chat.id) || document.querySelector("dialog[open]")) return false;
+  return Boolean(message.value.trim()) || images.hasImages();
 }
 
-async function sendMessage() {
-  if (!canSend() || !imageInput.ready()) return;
-  const chat = current;
+async function sendMessage(pane: Pane) {
+  const { chat, message } = pane;
+  if (!canSend(pane) || !pane.images.ready()) return;
   if (!chat.projectPath) {
-    if (!(await chooseProject())) return;
-    // Während der Ordnerwahl kann sich der Chat oder die Nachricht geändert haben.
-    if (chat !== current || !canSend() || !imageInput.ready()) return;
+    if (!(await chooseProject(pane))) return;
+    // Während der Ordnerwahl kann sich der Bereich, der Chat oder die Nachricht geändert haben.
+    if (paneOf(chat.id) !== pane || !canSend(pane) || !pane.images.ready()) return;
   }
 
   const parallel = projectIsBusy(chat);
   const text = message.value.trim();
-  const newImages = imageInput.take();
+  const newImages = pane.images.take();
   const images: ImageRef[] = newImages.map(({ id, mimeType }) => ({ id, mimeType }));
   message.value = "";
 
@@ -503,7 +652,8 @@ async function sendMessage() {
     if (!chat.entries.some(({ kind }) => kind === "user")) chat.title = titleFrom(text);
     add(chat, { kind: "user", text, images });
     if (parallel) note(chat, PARALLEL_NOTE);
-    if (chat === current) chatView.scrollTop = chatView.scrollHeight;
+    const view = paneOf(chat.id)?.view;
+    if (view) view.scrollTop = view.scrollHeight;
     touch(chat);
 
     run.waiting.add(key);
@@ -518,18 +668,18 @@ async function sendMessage() {
     });
   } catch (err) {
     putBackText(chat, text);
-    imageInput.putBack(chat.id, newImages);
+    putBackImages(chat.id, newImages);
     note(chat, String(err), true);
     endRun(chat);
   }
 }
 
-async function cancelRun() {
-  const chat = current;
+async function cancelRun(pane: Pane) {
+  const { chat } = pane;
   const run = runs.get(chat.id);
   if (!run) return;
   run.cancelled = true;
-  renderControls();
+  renderControls(pane);
   for (const agent of run.waiting) {
     await invoke("cancel_agent", { agent }).catch((err) => note(chat, String(err), true));
   }
@@ -747,7 +897,7 @@ async function saveKey() {
     keyInput.value = "";
     setKeyStatus(account ? `Gespeichert für ${account}` : "Gespeichert");
     showKeyPanel(false);
-    message.focus();
+    active.message.focus();
     await loadModels();
   } catch (err) {
     setKeyStatus(String(err), true);
@@ -761,7 +911,7 @@ async function deleteKey() {
     await invoke("delete_api_key");
     models = [];
     setKeyStatus("Der Schlüssel wurde gelöscht.");
-    renderAgents();
+    panes.forEach(renderAgents);
   } catch (err) {
     setKeyStatus(String(err), true);
   }
@@ -774,59 +924,54 @@ async function loadModels() {
   } catch (err) {
     modelError = String(err);
   }
-  renderAgents();
+  panes.forEach(renderAgents);
 }
 
 // --- Projektordner ---
 
-async function chooseProject(): Promise<boolean> {
+async function chooseProject(pane: Pane): Promise<boolean> {
   const path = await open({ directory: true, title: "Projektordner wählen" });
-  return path ? openProject(path) : false;
+  return path && panes.includes(pane) ? openProject(path, pane) : false;
 }
 
 /** Öffnet einen Ordner als Projekt, nach der Auswahl oder über `codlero .` im Terminal. */
-async function openProject(path: string): Promise<boolean> {
+async function openProject(path: string, pane = active): Promise<boolean> {
   try {
     const project = await invoke<Project>("inspect_project", { path });
     const place = { projectPath: project.path, projectName: project.name };
     localStorage.setItem(PROJECT_STORAGE, project.path);
-    if (samePath(current.projectPath, project.path)) return true;
+    const { chat } = pane;
+    if (samePath(chat.projectPath, project.path)) return true;
     // Ein Verlauf gehört zu seinem Projekt, ein anderer Ordner beginnt deshalb einen neuen Chat.
     // Ein laufender Auftrag arbeitet im alten Chat weiter.
-    if (current.projectPath && (current.entries.length > 0 || runs.has(current.id))) {
-      showChat(newChat({ ...place, agents: current.agents }));
+    if (chat.projectPath && (chat.entries.length > 0 || runs.has(chat.id))) {
+      showChat(newChat({ ...place, agents: chat.agents }), pane);
     } else {
-      Object.assign(current, place);
-      renderControls();
+      Object.assign(chat, place);
+      renderControls(pane);
     }
     return true;
   } catch (err) {
-    note(current, String(err), true);
+    note(pane.chat, String(err), true);
     return false;
   }
 }
 
 // --- Start ---
 
-composer.addEventListener("submit", (event) => {
-  event.preventDefault();
-  void sendMessage();
-});
-message.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-    event.preventDefault();
-    void sendMessage();
-  }
-});
-setupSendKeys(composer, message, canSend);
-cancelButton.addEventListener("click", () => void cancelRun());
-projectButton.addEventListener("click", () => void chooseProject());
-welcomeProject.addEventListener("click", async () => {
-  if (await chooseProject()) message.focus();
-});
+setupSendKeys(
+  () => active,
+  () => canSend(active),
+);
+blockStrayDrops();
+projectButton.addEventListener("click", () => void chooseProject(active));
 element("new-chat").addEventListener("click", () => {
-  showChat(newChat(current));
-  message.focus();
+  showChat(newChat(active.chat));
+  active.message.focus();
+});
+splitButton.addEventListener("click", () => {
+  addPane(newChat(active.chat));
+  active.message.focus();
 });
 terminalButton.addEventListener("click", () => terminalPanel.toggle());
 filesButton.addEventListener("click", toggleFiles);
@@ -866,24 +1011,43 @@ window.addEventListener("pagehide", () => {
   }
 });
 
+/** Öffnet die Chats, die zuletzt nebeneinander standen. `false` heißt, es gibt keinen davon mehr. */
+async function restorePanes(): Promise<boolean> {
+  const known = summaries.map(({ id }) => id);
+  const lastActive = localStorage.getItem(CHAT_STORAGE) ?? "";
+  const saved = savedPanes(localStorage.getItem(PANES_STORAGE), known);
+  // Ältere Versionen kannten nur einen Bereich.
+  const ids = saved.length ? saved : known.filter((id) => id === lastActive);
+  const results = await Promise.allSettled(ids.map((id) => invoke<Chat>("load_chat", { id })));
+
+  let count = 0;
+  const errors: string[] = [];
+  for (const result of results) {
+    if (result.status === "rejected") errors.push(String(result.reason));
+    else if (count++) addPane(repair(result.value));
+    else showChat(repair(result.value));
+  }
+  const last = paneOf(lastActive);
+  if (last) activate(last);
+  for (const text of errors) note(active.chat, text, true);
+  return count > 0;
+}
+
 async function start() {
   await listen<AgentEvent>("agent-event", ({ payload }) => handleEvent(payload));
   summaries = await invoke<ChatSummary[]>("list_chats");
 
-  const lastChat = localStorage.getItem(CHAT_STORAGE);
   const lastProject = localStorage.getItem(PROJECT_STORAGE);
-  if (summaries.some(({ id }) => id === lastChat)) {
-    await openChat(lastChat!);
-  } else if (lastProject) {
+  if (!(await restorePanes()) && lastProject) {
     // Der Ordner kann inzwischen verschoben oder gelöscht sein.
     const project = await invoke<Project>("inspect_project", { path: lastProject }).catch(() => null);
-    if (project) Object.assign(current, { projectPath: project.path, projectName: project.name });
+    if (project) Object.assign(active.chat, { projectPath: project.path, projectName: project.name });
   }
-  renderControls();
-  await listenForProjects(openProject).catch((err) => note(current, String(err), true));
+  renderControls(active);
+  await listenForProjects((path) => openProject(path)).catch((err) => note(active.chat, String(err), true));
 
   if (await invoke<boolean>("has_api_key")) await loadModels();
   else showKeyPanel(true);
 }
 
-start().catch((err) => note(current, String(err), true));
+start().catch((err) => note(active.chat, String(err), true));

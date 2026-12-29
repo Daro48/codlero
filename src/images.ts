@@ -134,16 +134,46 @@ type Parts = {
   dropMark: HTMLElement;
 };
 
+/** Noch nicht gesendete Bilder je Chat. Alle Eingabefelder teilen sie sich, denn ein Chat kann den Bereich wechseln. */
+const drafts = new Map<string, Draft>();
+const inputs = new Set<{ chatId: () => string; refresh: () => void }>();
+
+function draftOf(chatId: string): Draft {
+  const draft = drafts.get(chatId) ?? { images: [], loading: 0, hint: "" };
+  drafts.set(chatId, draft);
+  return draft;
+}
+
+/** Zeichnet die Vorschau dort neu, wo der Chat gerade offen ist. */
+function redraw(chatId: string) {
+  for (const input of inputs) if (input.chatId() === chatId) input.refresh();
+}
+
+/** Legt Bilder nach einem Fehler wieder in ihren Chat zurück. */
+export function putBackImages(chatId: string, images: NewImage[]) {
+  draftOf(chatId).images.unshift(...images);
+  redraw(chatId);
+}
+
+export const forgetImages = (chatId: string) => void drafts.delete(chatId);
+
+const hasFiles = (event: DragEvent) => Boolean(event.dataTransfer?.types.includes("Files"));
+
+/** Fängt Dateien ab, die neben einem Chat landen. Sonst ersetzt eine davon die ganze Oberfläche. */
+export function blockStrayDrops() {
+  window.addEventListener("dragover", (event) => {
+    if (!hasFiles(event) || event.defaultPrevented) return;
+    event.preventDefault();
+    event.dataTransfer!.dropEffect = "none";
+  });
+  window.addEventListener("drop", (event) => {
+    if (hasFiles(event)) event.preventDefault();
+  });
+}
+
 /** Nimmt Bilder aus Zwischenablage, Dateiauswahl und Hineinziehen an, für jeden Chat getrennt. */
 export function createImageInput(parts: Parts, context: { chatId: () => string }) {
   const { message, previews, hint, addButton, picker, dropArea, dropMark } = parts;
-  const drafts = new Map<string, Draft>();
-
-  function draftOf(chatId: string): Draft {
-    const draft = drafts.get(chatId) ?? { images: [], loading: 0, hint: "" };
-    drafts.set(chatId, draft);
-    return draft;
-  }
 
   const currentDraft = () => draftOf(context.chatId());
 
@@ -172,8 +202,9 @@ export function createImageInput(parts: Parts, context: { chatId: () => string }
   }
 
   async function add(files: File[]) {
-    // Bis die Bilder fertig sind, kann ein anderer Chat offen sein. Sie gehören trotzdem hierher.
-    const draft = currentDraft();
+    // Bis die Bilder fertig sind, kann hier ein anderer Chat offen sein. Sie gehören trotzdem zu diesem.
+    const chatId = context.chatId();
+    const draft = draftOf(chatId);
     const picked = pickImages(files, draft.images.length + draft.loading);
     draft.hint = picked.hint;
     draft.loading += picked.accepted.length;
@@ -183,7 +214,7 @@ export function createImageInput(parts: Parts, context: { chatId: () => string }
       if (result.status === "fulfilled") draft.images.push(result.value);
       else draft.hint = `${draft.hint} ${result.reason instanceof Error ? result.reason.message : result.reason}`.trim();
     }
-    refresh();
+    redraw(chatId);
   }
 
   message.addEventListener("paste", (event) => {
@@ -203,29 +234,30 @@ export function createImageInput(parts: Parts, context: { chatId: () => string }
     void add(files);
   });
 
-  // Auch daneben abfangen, sonst ersetzt eine abgelegte Datei die ganze Oberfläche.
-  const hasFiles = (event: DragEvent) => Boolean(event.dataTransfer?.types.includes("Files"));
-  const inArea = (event: DragEvent) => dropArea.contains(event.target as Node);
-  window.addEventListener("dragover", (event) => {
+  dropArea.addEventListener("dragover", (event) => {
     if (!hasFiles(event)) return;
     event.preventDefault();
-    dropMark.hidden = !inArea(event);
-    event.dataTransfer!.dropEffect = inArea(event) ? "copy" : "none";
+    dropMark.hidden = false;
+    event.dataTransfer!.dropEffect = "copy";
   });
-  window.addEventListener("dragleave", (event) => {
-    if (!event.relatedTarget) dropMark.hidden = true;
+  dropArea.addEventListener("dragleave", (event) => {
+    // Kommt auch beim Wechsel zwischen Elementen im Bereich.
+    if (!dropArea.contains(event.relatedTarget as Node | null)) dropMark.hidden = true;
   });
-  window.addEventListener("drop", (event) => {
+  dropArea.addEventListener("drop", (event) => {
     dropMark.hidden = true;
     if (!hasFiles(event)) return;
     event.preventDefault();
-    if (!inArea(event)) return;
     message.focus();
     void add([...event.dataTransfer!.files]);
   });
 
+  const input = { chatId: context.chatId, refresh };
+  inputs.add(input);
+
   return {
     refresh,
+    detach: () => void inputs.delete(input),
     /** Ob im offenen Chat Bilder auf das Senden warten. */
     hasImages: () => currentDraft().images.length + currentDraft().loading > 0,
     /** Ob alle Bilder fertig vorbereitet sind. Wenn nicht, steht das danach am Eingabefeld. */
@@ -243,11 +275,5 @@ export function createImageInput(parts: Parts, context: { chatId: () => string }
       refresh();
       return images;
     },
-    /** Legt Bilder nach einem Fehler wieder in ihren Chat zurück. */
-    putBack(chatId: string, images: NewImage[]) {
-      draftOf(chatId).images.unshift(...images);
-      refresh();
-    },
-    forget: (chatId: string) => void drafts.delete(chatId),
   };
 }

@@ -89,6 +89,22 @@ export function stopTools(entries: Entry[], agent?: string): Entry[] {
   return changed;
 }
 
+// --- Nebeneinander ---
+
+export const MAX_PANES = 4;
+
+/** Liest, welche Chats zuletzt nebeneinander offen waren. Gelöschte und nie gesendete gibt es nicht mehr. */
+export function savedPanes(stored: string | null, known: string[]): string[] {
+  let ids: unknown;
+  try {
+    ids = JSON.parse(stored ?? "[]");
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(ids)) return [];
+  return [...new Set<string>(ids)].filter((id) => known.includes(id)).slice(0, MAX_PANES);
+}
+
 // --- Bilder ---
 
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];

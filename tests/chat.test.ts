@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MAX_AGENTS, addAgent, addText, addTool, newChat, repair, samePath, titleFrom } from "../src/chat.ts";
+import {
+  MAX_AGENTS,
+  MAX_PANES,
+  addAgent,
+  addText,
+  addTool,
+  newChat,
+  repair,
+  samePath,
+  savedPanes,
+  titleFrom,
+} from "../src/chat.ts";
 import {
   PLAN_MARKER,
   describeOutcome,
@@ -98,13 +109,24 @@ test("eine Nachricht nur mit Bildern bekommt Titel und Ersatztext", () => {
 });
 
 test("ein einzelner Agent erfährt nur von einem anderen Chat, wenn einer arbeitet", () => {
-  assert.equal(soloPrompt("Baue eine Uhr", false), "Baue eine Uhr");
+  assert.doesNotMatch(soloPrompt("Baue eine Uhr", false), /anderer Chat/);
   const prompt = soloPrompt("Baue eine Uhr", true);
   assert.match(prompt, /^Baue eine Uhr\n/);
   assert.match(prompt, /anderer Chat ändert hier gleichzeitig Dateien/);
   assert.match(prompt, /direkt vor dem Ändern neu/);
   assert.match(prompt, /fremde Änderungen nicht zurück/);
   assert.match(prompt, /reset, checkout, stash, clean/);
+});
+
+test("jeder Auftrag überlässt Commit und Push dem Entwickler", () => {
+  const { agents } = newChat();
+  const tasks = [{ agent: "a1", title: "HTML", instructions: "Seite" }];
+  const plan: PlanEntry = { kind: "plan", id: "p", goal: "Baue eine Uhr", status: "open", tasks };
+  assert.match(soloPrompt("Baue eine Uhr", false), /^Baue eine Uhr\n[\s\S]*Committe und pushe nichts/);
+  assert.match(soloPrompt("Baue eine Uhr", true), /Committe und pushe nichts/);
+  assert.match(workerPrompt(plan, tasks[0]), /Committe und pushe nichts/);
+  assert.match(planningPrompt("Baue eine Uhr", agents), /kein Committen und kein Pushen/);
+  for (const isRepo of [true, false]) assert.match(startHint({ isRepo, changes: 0 }, false), /pushen kannst nur du/);
 });
 
 test("der Hinweis vor dem Start warnt vor halbfertigen Änderungen anderer Chats", () => {
@@ -187,6 +209,15 @@ test("markiert unterbrochene Arbeit nach einem Neustart", () => {
   const [tools, plan] = repair(chat).entries;
   assert.equal(tools.kind === "tools" && tools.calls[0].status, "stopped");
   assert.equal(plan.kind === "plan" && plan.status, "interrupted");
+});
+
+test("öffnet nebeneinander nur Chats, die es noch gibt, jeden einmal und in derselben Reihenfolge", () => {
+  assert.deepEqual(savedPanes('["c","weg","a","c"]', ["a", "b", "c"]), ["c", "a"]);
+  const many = ["1", "2", "3", "4", "5", "6"];
+  assert.equal(savedPanes(JSON.stringify(many), many).length, MAX_PANES);
+  for (const stored of [null, "", "{kaputt", '"a"', "null", "[1, null]"]) {
+    assert.deepEqual(savedPanes(stored, ["a"]), [], String(stored));
+  }
 });
 
 test("kürzt lange Titel", () => {

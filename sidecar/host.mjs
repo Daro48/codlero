@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { describeError } from "./errors.mjs";
+import { GIT_REJECTION, changesHistory } from "./git-guard.mjs";
 import { createTerminalTools } from "./terminal-tool.mjs";
 
 /**
@@ -332,6 +333,10 @@ export function createHost({ sdk, emit }) {
       "Führe den Schritt nicht aus und versuche es auch nicht auf einem anderen Weg. Mach mit dem weiter, was ohne ihn geht, oder beende den Auftrag und erkläre, was offen ist.";
     if (!APPROVAL_KINDS.includes(request?.kind)) {
       return { kind: "rejected", reason: `Für diesen Vorgang kann codlero den Nutzer nicht fragen. ${instead}` };
+    }
+    // Vor der Nachfrage, damit auch „Alles für diesen Auftrag erlauben“ daran nichts ändert.
+    if (request.kind === "shell" && changesHistory(request.command)) {
+      return { kind: "rejected", reason: GIT_REJECTION };
     }
     const tooLong = typeof request.diff === "string" && request.diff.length > MAX_DIFF_LENGTH;
     const shown = tooLong ? { ...request, diff: request.diff.slice(0, MAX_DIFF_LENGTH), truncated: true } : request;

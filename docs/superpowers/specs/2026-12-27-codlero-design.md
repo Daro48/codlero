@@ -27,16 +27,24 @@ Mit `approval` fragt ein Agent um Erlaubnis, mit `terminal` nach der Ausgabe des
 
 1. Agent 1 koordiniert. Er sieht sich das Projekt nur lesend an und schlägt einen Plan vor. Reine Fragen beantwortet er ohne Plan.
 2. Der Nutzer startet den Plan, verwirft ihn oder schreibt, was anders werden soll.
-3. Der aktuelle Stand wird als Commit gesichert, bei Bedarf wird Git vorher eingerichtet. Jeder Agent bekommt einen eigenen Worktree und Branch `codlero/<chat>-<plan>-<agent>`.
+3. Bei Bedarf wird Git eingerichtet. Jeder Agent bekommt den aktuellen Stand samt offener Änderungen in einem eigenen Worktree mit Branch `codlero/<chat>-<plan>-<agent>`.
 4. Alle arbeiten gleichzeitig, jeder mit seinem gewählten Modell.
-5. Fertige Arbeit wird nacheinander in den aktuellen Branch übernommen. Bei einem Konflikt wird der Merge abgebrochen, die Arbeit bleibt auf ihrem Branch. Abgebrochene Arbeit bleibt ebenfalls dort.
+5. Fertige Arbeit wird nacheinander als offene Änderungen in den Projektordner übernommen, ohne Commit. Bei einem Konflikt, auch mit eigenen offenen Änderungen, bleibt der Projektordner unverändert und die Arbeit auf ihrem Branch. Abgebrochene Arbeit bleibt ebenfalls dort.
 6. Der Koordinator erfährt das Ergebnis mit der nächsten Nachricht.
 
 **Mehrere Chats** dürfen gleichzeitig im selben Projekt arbeiten. Einzelne Agenten teilen sich dabei den Projektordner und können sich in die Quere kommen, wenn sie dieselbe Datei ändern. Git-Schritte wie Sichern und Zusammenführen laufen nacheinander.
 
+## Chats nebeneinander
+
+Bis zu vier Chats stehen nebeneinander, jeder mit eigenem Verlauf, eigenen Anfragen und eigenem Eingabefeld. Der Knopf neben „Neuer Chat“ öffnet einen neuen daneben, ◫ oder Strg+Klick in der Chatliste einen vorhandenen. Ein Klick in der Liste ersetzt den aktiven Chat. Ist der gewählte schon zu sehen, wird sein Bereich aktiv.
+
+Ein Bereich ist immer aktiv, erkennbar am roten Strich. Nach ihm richten sich Projektordner, Terminal, Dateien und Git. × schließt nur den Bereich: Der Chat bleibt in der Liste, und seine Agenten arbeiten weiter. In schmalen Fenstern scrollt die Reihe seitlich.
+
 ## Erlaubnis
 
 Vor Änderungen, Löschen und Befehlen fragt die App. Zur Wahl stehen „Erlauben“, „Ablehnen“ und „Alles für diesen Auftrag erlauben“. Lesen im Projekt geht ohne Nachfrage.
+
+**Committen und pushen** kann nur der Entwickler. Die App lehnt solche Git-Befehle eines Agenten ohne Nachfrage ab, auch nach „Alles für diesen Auftrag erlauben“. Dazu gehören `merge`, `pull`, `rebase`, `cherry-pick`, `revert` und `am`. Ein Skript, das selbst committet, erkennt sie nicht. Die Teamarbeit legt intern Commits auf den Branches `codlero/…` an, aber nie im Branch des Entwicklers.
 
 ## Tasten
 
@@ -55,7 +63,7 @@ Bilder kommen per Strg+V, durch Hineinziehen oder über einen Knopf in die Nachr
 
 ## Gespeicherte Chats
 
-Jeder Chat ist eine JSON-Datei im App-Datenordner. Gespeichert wird laufend, auch während Agenten schreiben. Nach einem Neustart öffnet sich der letzte Chat, und Agent 1 setzt seine Unterhaltung beim SDK fort. War ein Team mitten in der Arbeit, gilt der Plan als unterbrochen, und die bisherigen Ergebnisse lassen sich übernehmen.
+Jeder Chat ist eine JSON-Datei im App-Datenordner. Gespeichert wird laufend, auch während Agenten schreiben. Nach einem Neustart öffnen sich die Chats, die zuletzt zu sehen waren, und Agent 1 setzt seine Unterhaltung beim SDK fort. War ein Team mitten in der Arbeit, gilt der Plan als unterbrochen, und die bisherigen Ergebnisse lassen sich übernehmen.
 
 ## Git-Panel
 
@@ -67,9 +75,9 @@ Ein Panel zeigt links den Ordnerbaum und rechts den Inhalt einer Datei mit Zeile
 
 ## Terminal
 
-Strg+Ö öffnet und schließt das Terminal. Rechtsklick fügt ein, die Pfeiltasten blättern in der Historie. Pro Projekt läuft eine PowerShell-Sitzung im Projektordner, sie endet mit der App.
+Strg+Ö öffnet und schließt das Terminal. Rechtsklick fügt ein, die Pfeiltasten blättern in der Historie. Mit + öffnen sich im selben Projekt weitere Terminals als Reiter. Jedes ist eine eigene PowerShell-Sitzung im Projektordner, läuft im Hintergrund weiter und endet mit × am Reiter oder mit der App.
 
-Auf Wunsch lesen Agenten die Ausgabe, zum Beispiel nach „lies das Terminal“. Das geht auch bei geschlossenem Panel und nach dem Ende der Shell. Sie bekommen die letzten 200 Zeilen, auf Anfrage bis zu 1000. Eintippen können sie dort nichts.
+Auf Wunsch lesen Agenten die Ausgabe, zum Beispiel nach „lies das Terminal“. Bei mehreren lesen sie das zuletzt angesehene. Das geht auch bei geschlossenem Panel und nach dem Ende der Shell. Sie bekommen die letzten 200 Zeilen, auf Anfrage bis zu 1000. Eintippen können sie dort nichts.
 
 ## Aussehen und Größen
 

@@ -373,6 +373,18 @@ test("lehnt bei kaputten Antworten und unbekannten Vorgängen ab", async () => {
   }
 });
 
+test("lehnt Commit und Push ab, ohne den Nutzer zu fragen", async () => {
+  for (const command_ of ["git commit -m x", "npm test; git push"]) {
+    const { host, of, results } = asking((local, signal) =>
+      local.onToolApproval({ ...shell, command: command_ }, { signal }),
+    );
+    await host.handle(command());
+    assert.equal(results[0].kind, "rejected");
+    assert.match(results[0].reason, /allein der Entwickler/);
+    assert.equal(of("approval").length, 0);
+  }
+});
+
 test("ignoriert falsche, fremde und doppelte Antworten", async () => {
   const { host, of, reply, results } = asking(askShell);
   const running = host.handle(command());

@@ -1,8 +1,10 @@
 //! Gibt jedem Agenten eine eigene Kopie des Projekts (Git-Worktree) und führt die Ergebnisse zusammen.
+//! In den Branch des Nutzers committet dabei nichts, die Ergebnisse landen dort als offene Änderungen.
 
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    process::Output,
     sync::{Arc, LazyLock, PoisonError},
 };
 
@@ -72,7 +74,15 @@ pub struct Round {
 }
 
 pub(crate) async fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    stdout_of(run(dir, None, args).await?)
+}
+
+/// Führt Git aus. Mit `index` arbeitet es dort statt im Index des Nutzers.
+async fn run(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<Output, String> {
     let mut command = Command::new("git");
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
     command
         .args(["-c", "core.longpaths=true", "-c", "core.quotepath=false"])
         .args(args)
@@ -84,13 +94,16 @@ pub(crate) async fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     #[cfg(windows)]
     command.creation_flags(crate::CREATE_NO_WINDOW);
 
-    let output = command.output().await.map_err(|err| {
+    command.output().await.map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             "Git wurde nicht gefunden. Bitte installiere Git.".to_string()
         } else {
             format!("Git startet nicht: {err}")
         }
-    })?;
+    })
+}
+
+fn stdout_of(output: Output) -> Result<String, String> {
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).trim_end().to_string());
     }
@@ -108,14 +121,57 @@ pub(crate) async fn is_repo(project: &Path) -> bool {
     git(project, &["rev-parse", "--is-inside-work-tree"]).await.is_ok()
 }
 
+/// Ersatz für Name und E-Mail, falls der Nutzer in Git keine eingetragen hat.
+async fn identity(dir: &Path) -> Vec<&'static str> {
+    if git(dir, &["config", "user.email"]).await.is_ok() {
+        return Vec::new();
+    }
+    vec!["-c", "user.name=codlero", "-c", "user.email=codlero@localhost"]
+}
+
+/// Committet in den Branch des Nutzers. Nur für den Knopf im Git-Panel, nie für die Arbeit der Agenten.
 pub(crate) async fn commit_all(dir: &Path, message: &str) -> Result<(), String> {
     git(dir, &["add", "-A"]).await?;
-    let mut args = Vec::new();
-    if git(dir, &["config", "user.email"]).await.is_err() {
-        args.extend(["-c", "user.name=codlero", "-c", "user.email=codlero@localhost"]);
-    }
+    let mut args = identity(dir).await;
     args.extend(["commit", "--allow-empty", "-m", message]);
     git(dir, &args).await.map(drop)
+}
+
+/// Der Stand eines Ordners als internes Commit-Objekt, das zu keinem Branch gehört.
+struct Snapshot {
+    commit: String,
+    /// Eigener Index mit genau diesem Stand, wird am Ende gelöscht.
+    index: PathBuf,
+}
+
+impl Drop for Snapshot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.index);
+    }
+}
+
+/// Hält den Stand fest, ohne Branch, Index oder Dateien des Nutzers zu ändern. Git-Hooks laufen dabei nicht.
+async fn snapshot(dir: &Path, parent: Option<&str>, message: &str) -> Result<Snapshot, String> {
+    let git_dir = PathBuf::from(git(dir, &["rev-parse", "--absolute-git-dir"]).await?);
+    let mut snapshot = Snapshot { commit: String::new(), index: git_dir.join("codlero-index") };
+    // Reste eines Absturzes würden Git blockieren.
+    let _ = std::fs::remove_file(&snapshot.index);
+    let _ = std::fs::remove_file(git_dir.join("codlero-index.lock"));
+    // Mit einer Kopie muss Git unveränderte Dateien nicht neu einlesen.
+    let own = git_dir.join("index");
+    if own.exists() {
+        std::fs::copy(own, &snapshot.index).map_err(|err| err.to_string())?;
+    }
+
+    stdout_of(run(dir, Some(&snapshot.index), &["add", "-A"]).await?)?;
+    let tree = stdout_of(run(dir, Some(&snapshot.index), &["write-tree"]).await?)?;
+    let mut args = identity(dir).await;
+    args.extend(["commit-tree", &tree, "-m", message]);
+    if let Some(parent) = parent {
+        args.extend(["-p", parent]);
+    }
+    snapshot.commit = git(dir, &args).await?;
+    Ok(snapshot)
 }
 
 /// Richtet Git ein und schließt dabei übliche Build-Ordner und `.env`-Dateien aus.
@@ -153,18 +209,6 @@ async fn merge_open(project: &Path) -> bool {
     git(project, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).await.is_ok()
 }
 
-/// Nennt die Dateien, wegen denen Git einen Merge gar nicht erst beginnt.
-fn explain_merge(err: &str) -> String {
-    if !err.contains("would be overwritten by merge") {
-        return err.to_string();
-    }
-    // Git rückt die Dateinamen ein.
-    let files: Vec<_> = err.lines().filter(|line| line.starts_with([' ', '\t'])).map(str::trim).collect();
-    let more = if files.len() > 5 { " und weitere" } else { "" };
-    let files = files.iter().take(5).copied().collect::<Vec<_>>().join(", ");
-    format!("Im Projektordner sind offene Änderungen, die dabei überschrieben würden: {files}{more}")
-}
-
 pub async fn state(project: &Path) -> Result<RepoState, String> {
     if !is_repo(project).await {
         return Ok(RepoState { is_repo: false, changes: 0 });
@@ -181,7 +225,20 @@ impl Round {
         format!("codlero/{}-{agent_id}", self.id)
     }
 
-    /// Sichert den aktuellen Stand als Commit und legt je Agent einen Worktree an.
+    /// Merkt sich den Stand, mit dem die Agenten begonnen haben.
+    fn base_ref(&self) -> String {
+        format!("refs/codlero/{}", self.id)
+    }
+
+    async fn base(&self, branch: &str) -> Result<String, String> {
+        match git(&self.project, &["rev-parse", "-q", "--verify", &self.base_ref()]).await {
+            Ok(base) => Ok(base),
+            // Runden aus älteren Versionen haben sich den Stand noch nicht gemerkt.
+            Err(_) => git(&self.project, &["merge-base", "HEAD", branch]).await,
+        }
+    }
+
+    /// Legt je Agent einen Worktree mit dem aktuellen Stand samt offener Änderungen an.
     pub async fn prepare(&self, agent_ids: &[String]) -> Result<(), String> {
         let project = &self.project;
         let _guard = lock(project).await;
@@ -194,34 +251,41 @@ impl Round {
             create_repo(project).await?;
         }
 
-        let has_commit = git(project, &["rev-parse", "-q", "--verify", "HEAD"]).await.is_ok();
-        if !has_commit || !changes(project).await?.is_empty() {
-            commit_all(project, "codlero: Stand vor der Teamarbeit").await?;
-        }
+        let base = match git(project, &["rev-parse", "-q", "--verify", "HEAD"]).await.ok() {
+            Some(head) if changes(project).await?.is_empty() => head,
+            head => snapshot(project, head.as_deref(), "codlero: Stand vor der Teamarbeit").await?.commit.clone(),
+        };
+        // Lieber jetzt scheitern als erst, wenn die Agenten fertig sind.
+        git(project, &["merge-tree", "--write-tree", &base, &base])
+            .await
+            .map_err(|err| format!("Teamarbeit braucht Git 2.38 oder neuer. {err}"))?;
+        git(project, &["update-ref", &self.base_ref(), &base]).await?;
 
         for agent_id in agent_ids {
             let path = self.worktree(agent_id);
             let path = path.to_str().ok_or("Der Pfad enthält ungültige Zeichen.")?;
             if let Err(err) =
-                git(project, &["worktree", "add", "-b", &self.branch(agent_id), path, "HEAD"]).await
+                git(project, &["worktree", "add", "-b", &self.branch(agent_id), path, &base]).await
             {
                 for created in agent_ids {
                     self.remove_worktree(created).await;
                     let _ = git(project, &["branch", "-D", &self.branch(created)]).await;
                 }
+                let _ = git(project, &["update-ref", "-d", &self.base_ref()]).await;
                 return Err(err);
             }
         }
         Ok(())
     }
 
-    /// Übernimmt die Ergebnisse nacheinander. Was nicht passt, bleibt auf seinem Branch liegen.
+    /// Übernimmt die Ergebnisse nacheinander als offene Änderungen. Was nicht passt, bleibt auf seinem Branch liegen.
     pub async fn finish(&self, work: &[Work]) -> Vec<Outcome> {
         let _guard = lock(&self.project).await;
         let mut outcomes = Vec::new();
         for item in work {
             outcomes.push(self.finish_one(item).await);
         }
+        let _ = git(&self.project, &["update-ref", "-d", &self.base_ref()]).await;
         let _ = std::fs::remove_dir(self.root.join(&self.id));
         outcomes
     }
@@ -253,7 +317,7 @@ impl Round {
         } else if !item.merge {
             return outcome(Status::Kept, branch, files, None);
         } else {
-            match self.merge(&branch, &message).await {
+            match self.merge(&branch).await {
                 Ok(conflicts) if conflicts.is_empty() => Status::Merged,
                 Ok(conflicts) => return outcome(Status::Conflict, branch, conflicts, None),
                 Err(err) => return outcome(Status::Failed, branch, files, Some(err)),
@@ -267,39 +331,38 @@ impl Round {
     /// Schlägt das fehl, bleibt der Worktree stehen, damit nichts verloren geht.
     async fn save_work(&self, agent_id: &str, branch: &str, message: &str) -> Result<Vec<String>, String> {
         let worktree = self.worktree(agent_id);
-        if !changes(&worktree).await?.is_empty() {
-            commit_all(&worktree, message).await?;
-        }
-        Ok(lines(&git(&self.project, &["diff", "--name-only", &format!("HEAD...{branch}")]).await?))
+        let head = git(&worktree, &["rev-parse", "HEAD"]).await?;
+        let saved = snapshot(&worktree, Some(&head), message).await?;
+        git(&self.project, &["update-ref", &format!("refs/heads/{branch}"), &saved.commit]).await?;
+        let base = self.base(branch).await?;
+        Ok(lines(&git(&self.project, &["diff", "--name-only", &base, &saved.commit, "--"]).await?))
     }
 
-    /// Übernimmt einen Branch ins Projekt. Gibt es Konflikte, nennt es sie und nimmt den Merge zurück.
-    /// Offene Änderungen im Projektordner bleiben dabei immer, wie sie sind.
-    async fn merge(&self, branch: &str, message: &str) -> Result<Vec<String>, String> {
+    /// Übernimmt einen Branch als offene Änderungen in den Projektordner, ohne Commit. Was der Nutzer
+    /// vorgemerkt hat, bleibt vorgemerkt. Gibt es Konflikte, nennt es sie und ändert nichts.
+    async fn merge(&self, branch: &str) -> Result<Vec<String>, String> {
         let project = &self.project;
-        // Sonst bräche das Zurücknehmen unten einen Merge ab, den der Nutzer selbst begonnen hat.
+        // Sonst vermischt sich die Arbeit mit einem Merge, den der Nutzer selbst begonnen hat.
         if merge_open(project).await {
             return Err("In diesem Projekt ist noch ein anderer Git-Merge offen.".into());
         }
 
-        let mut args = Vec::new();
-        if git(project, &["config", "user.email"]).await.is_err() {
-            args.extend(["-c", "user.name=codlero", "-c", "user.email=codlero@localhost"]);
+        // Mit dem gemeinsamen Ausgangsstand als Vorgänger vergleicht Git beide Seiten damit.
+        let base = self.base(branch).await?;
+        let current = snapshot(project, Some(&base), "codlero: Stand vor der Übernahme").await?;
+        let args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", &current.commit, branch];
+        let merged = run(project, None, &args).await?;
+        if merged.status.code() == Some(1) {
+            // Die erste Zeile nennt den Stand mit Konfliktmarken, danach folgen die Dateien.
+            let conflicts: Vec<_> = lines(&String::from_utf8_lossy(&merged.stdout)).into_iter().skip(1).collect();
+            return if conflicts.is_empty() { Err("Git meldet einen Konflikt.".into()) } else { Ok(conflicts) };
         }
-        args.extend(["merge", "--no-ff", "-m", message, branch]);
-        let Err(err) = git(project, &args).await else {
-            return Ok(Vec::new());
-        };
-        if !merge_open(project).await {
-            return Err(explain_merge(&err));
-        }
-        let conflicts = git(project, &["diff", "--name-only", "--diff-filter=U"]).await;
-        git(project, &["merge", "--abort"])
-            .await
-            .map_err(|err| format!("Der Merge ist im Projekt noch offen und ließ sich nicht zurücknehmen. {err}"))?;
-        // Ohne Konflikt hat etwas anderes den Merge angehalten, etwa ein Git-Hook.
-        let conflicts = lines(&conflicts?);
-        if conflicts.is_empty() { Err(err) } else { Ok(conflicts) }
+        let tree = stdout_of(merged)?;
+
+        // Schreibt nur die betroffenen Dateien. Hat sich eine davon eben noch geändert, bricht Git vorher ab.
+        stdout_of(run(project, Some(&current.index), &["read-tree", "-m", "-u", &current.commit, &tree]).await?)
+            .map_err(|err| format!("Die Dateien ließen sich nicht in den Projektordner schreiben. {err}"))?;
+        Ok(Vec::new())
     }
 
     async fn remove_worktree(&self, agent_id: &str) {
@@ -357,7 +420,46 @@ mod tests {
         assert!(round.project.join("zwei ü.txt").exists());
         assert!(!round.root.join(&round.id).exists());
         assert_eq!(git(&round.project, &["branch", "--list", "codlero/*"]).await.unwrap(), "");
-        assert_eq!(state(&round.project).await.unwrap().changes, 0);
+        // Auch der erste Commit bleibt dem Nutzer überlassen: .gitignore, start.txt und die Ergebnisse sind offen.
+        assert!(git(&round.project, &["rev-parse", "-q", "--verify", "HEAD"]).await.is_err());
+        assert_eq!(state(&round.project).await.unwrap().changes, 4);
+    }
+
+    #[tokio::test]
+    async fn committet_nichts_in_den_branch_des_nutzers() {
+        let round = round("nocommit");
+        let project = &round.project;
+        init(project).await.unwrap();
+        let text = |first: &str, last: &str| format!("{first}\n2\n3\n4\n5\n6\n{last}\n");
+        fs::write(project.join("a.txt"), text("1", "7")).unwrap();
+        fs::write(project.join("weg.txt"), "x").unwrap();
+        commit_all(project, "Vom Nutzer").await.unwrap();
+        let head = git(project, &["rev-parse", "HEAD"]).await.unwrap();
+        fs::write(project.join("vorgemerkt.txt"), "x").unwrap();
+        git(project, &["add", "vorgemerkt.txt"]).await.unwrap();
+        fs::write(project.join("a.txt"), text("Nutzer", "7")).unwrap();
+
+        round.prepare(&agents(&["a1"])).await.unwrap();
+        let worktree = round.worktree("a1");
+        assert!(worktree.join("vorgemerkt.txt").exists());
+        fs::write(worktree.join("a.txt"), text("Nutzer", "Team")).unwrap();
+        fs::remove_file(worktree.join("weg.txt")).unwrap();
+        // Selbst wenn ein Agent an der Sperre vorbei committet, kommt davon nur der Inhalt an.
+        commit_all(&worktree, "Vom Agenten").await.unwrap();
+        fs::write(worktree.join("neu.txt"), "x").unwrap();
+        // Der Nutzer arbeitet in derselben Datei weiter, aber an anderer Stelle.
+        fs::write(project.join("a.txt"), text("Nutzer 2", "7")).unwrap();
+
+        assert_eq!(statuses(&round.finish(&[work("a1", true)]).await), [&Status::Merged]);
+        let merged = fs::read_to_string(project.join("a.txt")).unwrap().replace("\r\n", "\n");
+        assert_eq!(merged, text("Nutzer 2", "Team"));
+        assert!(project.join("neu.txt").exists() && !project.join("weg.txt").exists());
+
+        assert_eq!(git(project, &["rev-parse", "HEAD"]).await.unwrap(), head);
+        assert_eq!(git(project, &["diff", "--cached", "--name-only"]).await.unwrap(), "vorgemerkt.txt");
+        assert_eq!(state(project).await.unwrap().changes, 4);
+        assert_eq!(git(project, &["for-each-ref"]).await.unwrap().lines().count(), 1);
+        assert!(!project.join(".git/codlero-index").exists());
     }
 
     #[tokio::test]
@@ -372,19 +474,18 @@ mod tests {
         assert_eq!(statuses(&outcomes), [&Status::Merged, &Status::Conflict]);
         assert_eq!(outcomes[1].files, ["a.txt"]);
         assert_eq!(fs::read_to_string(round.project.join("a.txt")).unwrap(), "von eins");
-        assert_eq!(state(&round.project).await.unwrap().changes, 0);
+        assert!(!merge_open(&round.project).await);
         let kept = git(&round.project, &["show", "codlero/c1p1-a2:a.txt"]).await.unwrap();
         assert_eq!(kept, "von zwei");
     }
 
     #[tokio::test]
-    async fn hebt_abgebrochene_arbeit_auf_und_sichert_offene_aenderungen() {
+    async fn hebt_abgebrochene_arbeit_auf_und_gibt_offene_aenderungen_mit() {
         let mut round = round("kept");
         round.prepare(&agents(&["a1"])).await.unwrap();
         round.finish(&[work("a1", true)]).await;
 
         fs::write(round.project.join("offen.txt"), "x").unwrap();
-        assert_eq!(state(&round.project).await.unwrap().changes, 1);
         round.id = "c1p2".into();
         round.prepare(&agents(&["a1"])).await.unwrap();
         assert!(round.worktree("a1").join("offen.txt").exists());
@@ -426,8 +527,7 @@ mod tests {
         for name in ["c1p1-a1.txt", "c1p1-a2.txt", "c2p1-a1.txt", "c2p1-a2.txt"] {
             assert!(first.project.join(name).exists(), "{name}");
         }
-        assert_eq!(state(&first.project).await.unwrap().changes, 0);
-        assert_eq!(git(&first.project, &["branch", "--list", "codlero/*"]).await.unwrap(), "");
+        assert_eq!(git(&first.project, &["for-each-ref"]).await.unwrap(), "");
         assert_eq!(git(&first.project, &["worktree", "list"]).await.unwrap().lines().count(), 1);
     }
 
@@ -469,10 +569,9 @@ mod tests {
         fs::write(round.project.join("neu.txt"), "anderer Chat").unwrap();
 
         let outcomes = round.finish(&[work("a1", true), work("a2", true), work("a3", true)]).await;
-        assert_eq!(statuses(&outcomes), [&Status::Failed, &Status::Failed, &Status::Merged]);
+        assert_eq!(statuses(&outcomes), [&Status::Conflict, &Status::Conflict, &Status::Merged]);
         for (outcome, file) in outcomes.iter().zip(["a.txt", "neu.txt"]) {
-            let message = outcome.message.as_deref().unwrap();
-            assert!(message.contains("offene Änderungen") && message.ends_with(file), "{message}");
+            assert_eq!(outcome.files, [file]);
             assert_eq!(fs::read_to_string(round.project.join(file)).unwrap(), "anderer Chat");
             let kept = git(&round.project, &["show", &format!("{}:{file}", outcome.branch)]).await.unwrap();
             assert_eq!(kept, "vom Team");
@@ -482,7 +581,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn abbrechen_nach_konflikt_laesst_offene_aenderungen_stehen() {
+    async fn konflikt_laesst_offene_aenderungen_stehen() {
         let round = round("abort");
         for name in ["streit.txt", "offen.txt"] {
             fs::write(round.project.join(name), "alt").unwrap();
@@ -503,7 +602,6 @@ mod tests {
         for name in ["offen.txt", "fremd.txt"] {
             assert_eq!(fs::read_to_string(round.project.join(name)).unwrap(), "anderer Chat");
         }
-        assert_eq!(state(&round.project).await.unwrap().changes, 2);
         assert!(git(&round.project, &["show", "codlero/c1p1-a2:dazu.txt"]).await.is_ok());
     }
 
@@ -513,6 +611,9 @@ mod tests {
         for name in ["a.txt", "b.txt"] {
             fs::write(round.project.join(name), "alt").unwrap();
         }
+        // Das zweite `finish` unten kennt den gemerkten Stand nicht mehr, wie bei Runden aus älteren Versionen.
+        init(&round.project).await.unwrap();
+        commit_all(&round.project, "alt").await.unwrap();
         round.prepare(&agents(&["a1", "a2"])).await.unwrap();
         fs::write(round.worktree("a1").join("a.txt"), "vom Team").unwrap();
         fs::write(round.worktree("a2").join("a.txt"), "vom Team").unwrap();
@@ -521,7 +622,7 @@ mod tests {
         fs::write(project.join("b.txt"), "vorgemerkt").unwrap();
         git(project, &["add", "b.txt"]).await.unwrap();
         let outcomes = round.finish(&[work("a1", true)]).await;
-        assert_eq!(statuses(&outcomes), [&Status::Failed]);
+        assert_eq!(statuses(&outcomes), [&Status::Merged]);
         assert_eq!(git(project, &["diff", "--cached", "--name-only"]).await.unwrap(), "b.txt");
         assert_eq!(fs::read_to_string(project.join("b.txt")).unwrap(), "vorgemerkt");
 
@@ -551,9 +652,8 @@ mod tests {
         round.prepare(&agents(&["a1"])).await.unwrap();
         let worktree = round.worktree("a1");
         fs::write(worktree.join("a.txt"), "x").unwrap();
-        // Eine liegen gebliebene Sperre von Git verhindert den Commit.
-        let git_dir = PathBuf::from(git(&worktree, &["rev-parse", "--absolute-git-dir"]).await.unwrap());
-        fs::write(git_dir.join("index.lock"), "").unwrap();
+        // Eine liegen gebliebene Sperre von Git verhindert das Sichern auf dem Branch.
+        fs::write(round.project.join(".git/refs/heads/codlero/c1p1-a1.lock"), "").unwrap();
 
         let outcomes = round.finish(&[work("a1", true)]).await;
         assert_eq!(statuses(&outcomes), [&Status::Failed]);

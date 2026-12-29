@@ -22,6 +22,16 @@ type Item = {
   readyAt: number;
 };
 
+/** Die Anzeige in einem Chatbereich. */
+type View = {
+  root: HTMLElement;
+  count: HTMLElement;
+  list: HTMLElement;
+  live: HTMLElement;
+  message: HTMLElement;
+  chatId: () => string;
+};
+
 /** So lange zählt ein Klick nicht, der vielleicht noch dem galt, was vorher unter der Maus lag. */
 const GUARD = 500;
 
@@ -43,40 +53,50 @@ function renderDetail(detail: Detail): HTMLElement {
   return node;
 }
 
-/** Zeigt Anfragen der Agenten über dem Composer und schickt die Antworten zurück. */
-export function createApprovals(
-  root: HTMLElement,
-  context: { chatId: () => string; agentLabel: (agent: string) => string; changed: () => void },
-) {
+/** Zeigt Anfragen der Agenten über dem Composer ihres Chats und schickt die Antworten zurück. */
+export function createApprovals(context: { agentLabel: (agent: string) => string; changed: () => void }) {
+  const views = new Set<View>();
   const items = new Map<string, Item>();
   /** Erledigte Anfragen, deren Karte noch zu sehen ist. */
   const leaving = new Set<Item>();
   /** Chats, in denen für den laufenden Auftrag alles erlaubt ist. */
   const allowed = new Set<string>();
 
-  const count = make("p", "approval-count");
-  const list = make("div", "approval-list");
-  root.setAttribute("aria-label", "Anfragen der Agenten");
-  root.append(count, list);
-  // Steht außerhalb, denn was in einem versteckten Bereich steht, wird nicht vorgelesen.
-  const live = make("div", "approval-live");
-  live.setAttribute("role", "status");
-  root.after(live);
+  /** Zeigt in `root` die Anfragen des Chats, der dort offen ist. Der Rückgabewert beendet das wieder. */
+  function attach(root: HTMLElement, message: HTMLElement, chatId: () => string): () => void {
+    const count = make("p", "approval-count");
+    const list = make("div", "approval-list");
+    root.setAttribute("aria-label", "Anfragen der Agenten");
+    root.append(count, list);
+    // Steht außerhalb, denn was in einem versteckten Bereich steht, wird nicht vorgelesen.
+    const live = make("div", "approval-live");
+    live.setAttribute("role", "status");
+    root.after(live);
+    const view = { root, count, list, live, message, chatId };
+    views.add(view);
+    return () => void views.delete(view);
+  }
 
   const waitingIn = (chatId: string) =>
     [...items.values()].filter((item) => !item.automatic && chatOf(item.agent) === chatId);
   const waiting = (chatId: string) => waitingIn(chatId).length > 0;
 
+  /** Gleicht die Anzeige in allen Bereichen ab. */
+  function refresh() {
+    const all = [...items.values(), ...leaving];
+    leaving.clear();
+    for (const view of views) refreshView(view, all);
+  }
+
   /**
-   * Gleicht die Anzeige ab, ohne Bleibendes anzufassen. Neue Karten kommen oben dazu (siehe
+   * Gleicht einen Bereich ab, ohne Bleibendes anzufassen. Neue Karten kommen oben dazu (siehe
    * approvals.css), darunter verschiebt sich dadurch nichts.
    */
-  function refresh() {
-    const shown = waitingIn(context.chatId());
+  function refreshView({ root, count, list, live, message, chatId }: View, all: Item[]) {
+    const shown = waitingIn(chatId());
     const nodes = shown.map(({ node }) => node);
     const now = performance.now();
-    const gone = [...items.values(), ...leaving].filter(({ node }) => node.parentNode === list && !nodes.includes(node));
-    leaving.clear();
+    const gone = all.filter(({ node }) => node.parentNode === list && !nodes.includes(node));
 
     const active = document.activeElement;
     const lostFocus = gone.some(({ node, focused }) => node.contains(active) || (focused && active === document.body));
@@ -92,7 +112,7 @@ export function createApprovals(
     root.hidden = shown.length === 0;
     if (!shown.length) live.textContent = "";
     // Auf die Karte statt auf „Erlauben“, sonst erlaubt eine gehaltene Entertaste gleich das Nächste.
-    if (lostFocus) (nodes[0] ?? document.getElementById("message"))?.focus();
+    if (lostFocus) (nodes[0] ?? message).focus();
   }
 
   /** Führt eine Änderung an den Anfragen eines Chats aus und meldet, wenn dort nun etwas oder nichts mehr wartet. */
@@ -185,6 +205,7 @@ export function createApprovals(
   }
 
   return {
+    attach,
     add(agent: string, requestId: string, request: ApprovalRequest) {
       const key = keyOf(agent, requestId);
       if (items.has(key)) return;
@@ -198,8 +219,9 @@ export function createApprovals(
         return;
       }
       update(chatId, () => items.set(key, item));
-      if (chatId !== context.chatId()) return;
-      live.textContent = announcement(context.agentLabel(agent), description, waitingIn(chatId).length);
+      const view = [...views].find((other) => other.chatId() === chatId);
+      if (!view) return;
+      view.live.textContent = announcement(context.agentLabel(agent), description, waitingIn(chatId).length);
     },
     withdraw(agent: string, requestId: string) {
       const item = items.get(keyOf(agent, requestId));

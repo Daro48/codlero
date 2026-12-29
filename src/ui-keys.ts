@@ -28,8 +28,11 @@ export function decideKey(press: KeyPress, place: Place, canSend: boolean): "sen
   return printable && place === "page" ? "type" : null;
 }
 
-/** Sendet den Chat mit Enter, auch wenn der Fokus gerade nicht im Nachrichtenfeld liegt. */
-export function setupSendKeys(composer: HTMLFormElement, message: HTMLTextAreaElement, canSend: () => boolean): void {
+/** Sendet den aktiven Chat mit Enter, auch wenn der Fokus gerade nicht im Nachrichtenfeld liegt. */
+export function setupSendKeys(
+  active: () => { composer: HTMLFormElement; message: HTMLTextAreaElement },
+  canSend: () => boolean,
+): void {
   let mouseLast = false;
   let focusedByMouse = false;
   /** Bekommt den Fokus von selbst zurück, sobald das Fenster wieder vorne ist. */
@@ -40,8 +43,8 @@ export function setupSendKeys(composer: HTMLFormElement, message: HTMLTextAreaEl
     // Das Nachrichtenfeld zählt als Eingabefeld, seine Tasten behandelt main.ts.
     if (target.closest(PANELS) || target.closest(FIELDS)) return "elsewhere";
     if (target.closest(CONTROLS)) return focusedByMouse ? "clicked" : "tabbed";
-    if (target.id === "chat") return "page";
-    return composer.contains(target) ? "composer" : "elsewhere";
+    if (target.matches(".chat-view")) return "page";
+    return active().composer.contains(target) ? "composer" : "elsewhere";
   }
 
   // Die Capture-Phase kommt vor den Klicks und Tasten, die den Fokus erst versetzen.
@@ -70,6 +73,7 @@ export function setupSendKeys(composer: HTMLFormElement, message: HTMLTextAreaEl
   document.addEventListener("keydown", (event) => {
     const place = placeOf(event.target);
     const action = decideKey(event, place, canSend());
+    const { composer, message } = active();
     if (action === "send") {
       event.preventDefault();
       // Bleibt die Taste liegen, würden ihre Wiederholungen sonst den Knopf auslösen.

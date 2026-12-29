@@ -11,10 +11,15 @@ import { button, make } from "./view.ts";
 
 type Notice = { text: string; error?: boolean; restart?: boolean };
 
-/** Eine Shell mit ihrer Anzeige. Sie läuft weiter, auch wenn gerade ein anderes Projekt offen ist. */
+/** Eine Shell mit ihrer Anzeige. Sie läuft weiter, auch wenn gerade eine andere oder ein anderes Projekt offen ist. */
 type Session = {
   id: string;
   path: string;
+  /** Steht im Reiter und ist im Projekt eindeutig. */
+  number: number;
+  /** Wann sie zuletzt gezeigt wurde. Die höchste Zahl im Projekt ist die aktuelle. */
+  used: number;
+  tab: { root: HTMLElement; open: HTMLButtonElement; close: HTMLButtonElement };
   term: Terminal;
   fit: FitAddon;
   screen: HTMLElement;
@@ -39,8 +44,15 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   const closeButton = button("×", "term-button", () => toggle());
   closeButton.title = "Terminal schließen (Strg+Ö)";
   closeButton.setAttribute("aria-label", "Terminal schließen");
+  const title = make("strong", "", "Terminal");
+  const tabs = make("div", "term-tabs");
+  tabs.setAttribute("role", "group");
+  tabs.setAttribute("aria-label", "Offene Terminals");
+  const addButton = button("+", "term-button", () => add());
+  addButton.title = "Weiteres Terminal öffnen";
+  addButton.setAttribute("aria-label", "Weiteres Terminal öffnen");
   const head = make("div", "term-head");
-  head.append(make("strong", "", "Terminal"), project, restartButton, closeButton);
+  head.append(title, tabs, addButton, project, restartButton, closeButton);
 
   const noticeText = make("span");
   noticeText.setAttribute("role", "status");
@@ -55,9 +67,10 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   probe.hidden = true;
   root.replaceChildren(head, noticeBar, body, probe);
 
-  const sessions = new Map<string, Session>();
+  const sessions = new Set<Session>();
   let shown: Session | undefined;
   let shownPath: string | undefined;
+  let uses = 0;
 
   // Nach einem Neuladen der Seite gehören die alten Shells niemandem mehr.
   const ready = invoke("terminal_close_all").catch((err) => console.error(err));
@@ -90,12 +103,32 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
 
   window.addEventListener("codlero-theme", () => {
     const colors = theme();
-    for (const { term } of sessions.values()) term.options.theme = colors;
+    for (const { term } of sessions) term.options.theme = colors;
   });
 
   // --- Anzeige ---
 
-  const find = (path: string) => [...sessions.values()].find((session) => samePath(session.path, path));
+  /** Alle Shells eines Projekts in der Reihenfolge ihrer Reiter. */
+  const inProject = (path: string) =>
+    [...sessions].filter((session) => samePath(session.path, path)).sort((a, b) => a.number - b.number);
+
+  /** Die Shell, die in diesem Projekt zuletzt zu sehen war. */
+  const find = (path: string): Session | undefined => inProject(path).sort((a, b) => b.used - a.used)[0];
+
+  function renderTabs() {
+    const own = shownPath ? inProject(shownPath) : [];
+    for (const session of sessions) {
+      const { root: tab, open, close } = session.tab;
+      tab.hidden = !own.includes(session);
+      tab.classList.toggle("term-active", session === shown);
+      tab.classList.toggle("term-ended", session.state === "ended");
+      open.title = session.state === "ended" ? "Diese Shell ist beendet" : "";
+      if (session === shown) open.setAttribute("aria-current", "true");
+      else open.removeAttribute("aria-current");
+      // Das letzte bleibt, zum Ausblenden gibt es den Knopf ganz rechts.
+      close.hidden = own.length < 2;
+    }
+  }
 
   function renderNotice() {
     const { text, error = false, restart = false } = shown?.notice ?? NO_NOTICE;
@@ -114,25 +147,42 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   function resize() {
     if (!shown || root.hidden || !body.clientWidth || !body.clientHeight) return;
     shown.fit.fit();
+    // In einer schmalen Leiste rutscht der aktive Reiter sonst aus dem Blick.
+    shown.tab.root.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
-  function select(path: string) {
+  function show(session: Session | undefined) {
     const hadFocus = body.contains(document.activeElement);
-    shownPath = path;
-    shown = path ? (find(path) ?? start(path)) : undefined;
-    for (const session of sessions.values()) session.screen.hidden = session !== shown;
-    empty.hidden = Boolean(path);
-    project.textContent = folderName(path);
-    project.title = path;
-    restartButton.disabled = !path;
+    shown = session;
+    if (session) session.used = ++uses;
+    for (const other of sessions) other.screen.hidden = other !== session;
+    renderTabs();
     renderNotice();
     resize();
-    if (hadFocus) shown?.term.focus();
+    if (hadFocus) session?.term.focus();
+  }
+
+  /** Wechselt zu einem Projekt und zeigt dort die zuletzt benutzte Shell. */
+  function select(path: string) {
+    shownPath = path;
+    title.hidden = empty.hidden = Boolean(path);
+    project.textContent = folderName(path);
+    project.title = path;
+    restartButton.disabled = addButton.disabled = !path;
+    show(path ? (find(path) ?? start(path)) : undefined);
   }
 
   // --- Shell ---
 
-  function start(path: string): Session {
+  /** Die kleinste Nummer, die im Projekt gerade frei ist. */
+  function freeNumber(path: string): number {
+    const taken = new Set(inProject(path).map(({ number }) => number));
+    let number = 1;
+    while (taken.has(number)) number++;
+    return number;
+  }
+
+  function start(path: string, number = freeNumber(path)): Session {
     const term = new Terminal({
       cursorBlink: true,
       fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace',
@@ -147,11 +197,29 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     const screen = make("div", "term-screen");
     body.append(screen);
     term.open(screen);
-    term.textarea?.setAttribute("aria-label", "Terminaleingabe");
+    const name = `Terminal ${number}`;
+    term.textarea?.setAttribute("aria-label", `${name}, Eingabe`);
+
+    const tab = {
+      root: make("div", "term-tab"),
+      open: button(name, "term-tab-open", () => {
+        show(session);
+        session.term.focus();
+      }),
+      close: button("×", "term-tab-close", () => closeSession(session)),
+    };
+    tab.close.title = `${name} beenden`;
+    tab.close.setAttribute("aria-label", `${name} beenden`);
+    tab.root.append(tab.open, tab.close);
+    const next = inProject(path).find((other) => other.number > number);
+    tabs.insertBefore(tab.root, next?.tab.root ?? null);
 
     const session: Session = {
       id: crypto.randomUUID(),
       path,
+      number,
+      used: 0,
+      tab,
       term,
       fit,
       screen,
@@ -161,7 +229,7 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
       size: "",
       sending: false,
     };
-    sessions.set(path, session);
+    sessions.add(session);
 
     // Muss vor der ersten Ausgabe stehen: Windows wartet beim Start auf die Antwort zur Cursorposition.
     term.onData((data) => {
@@ -230,22 +298,42 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     session.term.options.disableStdin = true;
     session.term.options.cursorBlink = false;
     say(session, { ...notice, restart: true });
+    renderTabs();
   }
 
   function stop({ id }: Session) {
     invoke("terminal_close", { id }).catch((err) => console.error(err));
   }
 
+  function remove(session: Session) {
+    session.state = "ended";
+    stop(session);
+    sessions.delete(session);
+    session.term.dispose();
+    session.screen.remove();
+    session.tab.root.remove();
+  }
+
+  function add() {
+    if (!shownPath) return;
+    show(start(shownPath));
+    shown?.term.focus();
+  }
+
+  /** Beendet eine Shell samt Reiter. War sie zu sehen, kommt die davor benutzte nach vorn. */
+  function closeSession(session: Session) {
+    remove(session);
+    if (session === shown && shownPath) select(shownPath);
+    else renderTabs();
+    shown?.term.focus();
+  }
+
+  /** Ersetzt die sichtbare Shell durch eine neue an derselben Stelle. */
   function restart() {
     if (!shownPath) return;
-    if (shown) {
-      shown.state = "ended";
-      stop(shown);
-      sessions.delete(shown.path);
-      shown.term.dispose();
-      shown.screen.remove();
-    }
-    select(shownPath);
+    const number = shown?.number;
+    if (shown) remove(shown);
+    show(start(shownPath, number));
     shown?.term.focus();
   }
 
@@ -308,7 +396,7 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   function toggle() {
     root.hidden = !root.hidden;
     if (root.hidden) {
-      document.getElementById("message")?.focus();
+      document.querySelector<HTMLElement>(".pane-active .message-input")?.focus();
       return;
     }
     refresh();
@@ -318,11 +406,16 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
 
   /**
    * Liest die letzten Zeilen für einen Agenten, auch bei geschlossenem Panel und nach dem Ende der Shell.
+   * Gelesen wird das Terminal, das im Projekt zuletzt zu sehen war.
    * `null` heißt, für das Projekt wurde noch kein Terminal geöffnet. Startet nie eine Shell.
    */
   function read(projectPath: string, lines: number): string | null {
     const session = find(projectPath);
-    return session ? lastLines(session.term.buffer.active, lines) : null;
+    if (!session) return null;
+    const text = lastLines(session.term.buffer.active, lines);
+    const count = inProject(projectPath).length;
+    if (!text || count < 2) return text;
+    return `[Terminal ${session.number}, zuletzt vom Nutzer angesehen. Offen sind ${count} Terminals.]\n${text}`;
   }
 
   // Die Capture-Phase kommt vor xterm.js, deshalb erreicht die Taste nie die Shell.

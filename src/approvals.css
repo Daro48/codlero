@@ -1,11 +1,11 @@
 /* Anfragen der Agenten über dem Composer: was passieren soll und die Knöpfe zum Erlauben und Ablehnen. */
 
-#approvals {
+.approvals {
   flex: none;
   padding: 0 20px 10px;
 }
 
-#approvals > * {
+.approvals > * {
   max-width: var(--column);
   margin-inline: auto;
 }
@@ -144,7 +144,7 @@
 }
 
 @media (max-width: 860px) {
-  #approvals {
+  .approvals {
     padding: 0 12px 8px;
   }
 }
