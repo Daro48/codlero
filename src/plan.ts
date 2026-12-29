@@ -12,6 +12,29 @@ export const requestText = (text: string) =>
   text ||
   "Der Nutzer hat nur Bilder ohne Text geschickt. Sieh sie dir an und erledige, was daraus hervorgeht. Ist unklar, was zu tun ist, frag nach und ändere nichts.";
 
+/** Der Auftrag an einen einzelnen Agenten. Er arbeitet direkt im Projektordner, den sich alle Chats teilen. */
+export function soloPrompt(goal: string, parallel: boolean): string {
+  if (!parallel) return goal;
+  return `${goal}
+
+---
+
+Hinweis der App: Ein anderer Chat ändert hier gleichzeitig Dateien.
+- Lies jede Datei direkt vor dem Ändern neu.
+- Nimm fremde Änderungen nicht zurück, auch wenn sie unerwartet sind.
+- Nutze keine Git-Befehle, die den Arbeitsstand verändern (reset, checkout, stash, clean).`;
+}
+
+/** Was der Start eines Plans am Git-Stand des Projekts ändert. */
+export function startHint({ isRepo, changes }: { isRepo: boolean; changes: number }, parallel: boolean): string {
+  const half = parallel ? " Hier arbeitet gerade ein anderer Chat, darunter können also halbfertige Änderungen von ihm sein." : "";
+  if (!isRepo) return `Beim Start wird in diesem Ordner Git eingerichtet und der aktuelle Stand gesichert.${half}`;
+  if (changes) return `Beim Start werden die offenen Änderungen (${changes}) zuerst als Commit gesichert.${half}`;
+  const text = "Die Ergebnisse werden am Ende als Commits in deinen aktuellen Branch übernommen.";
+  if (!parallel) return text;
+  return `${text} Hier arbeitet gerade ein anderer Chat. Ändert er bis zum Start noch Dateien, werden auch halbfertige Änderungen als Commit gesichert.`;
+}
+
 export function planningPrompt(goal: string, agents: Agent[], hasImages = false): string {
   const team = agents.map(({ id, model }) => `- ${id}: ${agentName(id)} (${model.name})`).join("\n");
   return `Du koordinierst ein Team von KI-Agenten in diesem Projekt. In diesem Schritt planst du nur und änderst nichts.
@@ -107,7 +130,7 @@ export function describeOutcome({ agentId, status, branch, files, message }: Out
     case "kept":
       return `${name}: nicht übernommen, die Arbeit liegt auf dem Branch ${branch}.`;
     case "failed":
-      return `${name}: Die Arbeit konnte nicht übernommen werden. ${message ?? ""}`.trimEnd();
+      return `${name}: Die Arbeit konnte nicht übernommen werden${branch && ` und liegt auf dem Branch ${branch}`}. ${message ?? ""}`.trimEnd();
   }
 }
 

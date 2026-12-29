@@ -276,6 +276,19 @@ async fn cancel_agent(sidecar: State<'_, Sidecar>, agent: String) -> Result<(), 
     sidecar.send_if_running(&json!({ "type": "cancel", "agent": agent })).await
 }
 
+/// Beantwortet eine Anfrage, auf die ein Agent wartet, etwa nach einer Erlaubnis oder dem Terminal.
+#[tauri::command]
+async fn answer_agent(
+    sidecar: State<'_, Sidecar>,
+    agent: String,
+    request_id: String,
+    answer: Value,
+) -> Result<(), String> {
+    sidecar
+        .send_if_running(&json!({ "type": "answer", "agent": agent, "requestId": request_id, "answer": answer }))
+        .await
+}
+
 pub fn run() {
     cli::register(tauri::Builder::default())
         .plugin(tauri_plugin_opener::init())
@@ -316,6 +329,7 @@ pub fn run() {
             finish_team,
             send_message,
             cancel_agent,
+            answer_agent,
             cli::take_project_to_open,
             files::list_dir,
             files::read_file,

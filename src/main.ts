@@ -3,8 +3,19 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { DEFAULT_MODEL, MAX_AGENTS, addAgent, addText, addTool, newChat, newId, repair, samePath, stopTools, titleFrom } from "./chat.ts";
-import { agentName, describeOutcome, parsePlan, planningPrompt, requestText, roundReport, workerPrompt } from "./plan.ts";
+import {
+  agentName,
+  describeOutcome,
+  parsePlan,
+  planningPrompt,
+  requestText,
+  roundReport,
+  soloPrompt,
+  startHint,
+  workerPrompt,
+} from "./plan.ts";
 import type { AgentEvent, Chat, ChatSummary, Entry, ImageRef, Model, Outcome, PlanEntry } from "./types.ts";
+import { createApprovals } from "./approvals.ts";
 import { createFilesPanel } from "./files.ts";
 import { createGitPanel } from "./git-panel.ts";
 import { createImageInput, imageGallery, saveImages } from "./images.ts";
@@ -36,6 +47,7 @@ const KEY_PAGE = "https://cursor.com/dashboard/integrations";
 const PROJECT_STORAGE = "codlero.project";
 const CHAT_STORAGE = "codlero.chat";
 const SAVE_DELAY = 400;
+const PARALLEL_NOTE = "Ein anderer Chat arbeitet gerade im selben Projekt.";
 
 function element<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -76,8 +88,10 @@ const chats = new Map<string, Chat>([[current.id, current]]);
 const runs = new Map<string, Run>();
 const saveTimers = new Map<string, number>();
 let nodes = new Map<Entry, HTMLElement>();
-/** Texte, die sich nicht senden ließen, während schon ein anderer Chat offen war. */
-const unsent = new Map<string, string>();
+/** Getippte, noch nicht gesendete Texte der Chats, die gerade nicht offen sind. */
+const drafts = new Map<string, string>();
+/** Zählt mit, welcher Chat zuletzt geöffnet werden sollte. */
+let opening = 0;
 
 // --- Speichern ---
 
@@ -117,11 +131,10 @@ const entryActions: EntryActions = {
   },
   merge: (plan) => void mergeInterrupted(current, plan),
   gitHint: async () => {
+    const chat = current;
     try {
-      const { isRepo, changes } = await invoke<RepoState>("repo_state", { projectPath: current.projectPath });
-      if (!isRepo) return "Beim Start wird in diesem Ordner Git eingerichtet und der aktuelle Stand gesichert.";
-      if (changes) return `Beim Start werden deine offenen Änderungen (${changes}) zuerst als Commit gesichert.`;
-      return "Die Ergebnisse werden am Ende als Commits in deinen aktuellen Branch übernommen.";
+      const state = await invoke<RepoState>("repo_state", { projectPath: chat.projectPath });
+      return startHint(state, projectIsBusy(chat));
     } catch (err) {
       return String(err);
     }
@@ -159,6 +172,7 @@ function renderChatList() {
     ...summaries.map(({ id, title, projectName }) => {
       const item = make("li");
       const busy = runs.has(id);
+      const work = approvals.waiting(id) ? "Wartet auf deine Erlaubnis" : "Arbeitet …";
       item.dataset.id = id;
       item.classList.toggle("active", id === current.id);
       item.classList.toggle("busy", busy);
@@ -166,7 +180,7 @@ function renderChatList() {
       openButton.type = "button";
       openButton.title = title;
       if (id === current.id) openButton.setAttribute("aria-current", "true");
-      const place = [busy ? "Arbeitet …" : "", projectName].filter(Boolean).join(" · ");
+      const place = [busy ? work : "", projectName].filter(Boolean).join(" · ");
       openButton.append(make("span", "chat-title", title), make("span", "hint", place));
       openButton.addEventListener("click", () => void openChat(id));
 
@@ -254,6 +268,17 @@ function renderAgents() {
   }
 }
 
+/** Welcher Agent eines Chats hinter dem Namen steckt, den das Backend benutzt. */
+function agentOf(key: string): string {
+  const [chatId, , worker] = key.split(":");
+  return worker ?? chats.get(chatId)?.agents[0].id ?? "a1";
+}
+
+const approvals = createApprovals(element("approvals"), {
+  chatId: () => current.id,
+  agentLabel: (key) => agentName(agentOf(key)),
+  changed: renderChatList,
+});
 const gitPanel = createGitPanel(gitRoot, {
   projectPath: () => current.projectPath,
   projectBusy: () => runs.has(current.id) || projectIsBusy(current),
@@ -284,10 +309,25 @@ function toggleGit() {
   gitPanel.toggle();
 }
 
-function renderControls() {
+/** Zeichnet, was von den Aufträgen aller Chats abhängt und nicht nur vom offenen. */
+function renderShared() {
   void gitPanel.refresh();
-  terminalPanel.refresh();
   filesPanel.refresh();
+  keySave.disabled = keyDelete.disabled = runs.size > 0;
+  renderChatList();
+  for (const hint of chatView.querySelectorAll(".git-hint")) {
+    void entryActions.gitHint().then((text) => (hint.textContent = text));
+  }
+}
+
+/** Nach einer Änderung am Auftrag eines Chats. Im Hintergrund bleibt die Bedienung des offenen Chats unberührt. */
+function renderRun(chat: Chat) {
+  if (chat === current) renderControls();
+  else renderShared();
+}
+
+function renderControls() {
+  terminalPanel.refresh();
   const run = runs.get(current.id);
   sendButton.hidden = Boolean(run);
   cancelButton.hidden = !run;
@@ -301,12 +341,26 @@ function renderControls() {
     ? `„${current.projectName}“ ist ausgewählt.`
     : "In diesem Ordner arbeiten die Agenten. Er darf auch leer sein.";
   element("project-step").classList.toggle("done", Boolean(current.projectPath));
-  keySave.disabled = keyDelete.disabled = runs.size > 0;
   renderAgents();
-  renderChatList();
+  renderShared();
+}
+
+/** Hebt den Text des offenen Chats auf, bevor ein anderer erscheint. */
+function keepDraft() {
+  const { id, title, projectName, updatedAt, entries } = current;
+  // Ein gerade gelöschter Chat braucht nichts mehr.
+  if (!chats.has(id)) return;
+  if (message.value) drafts.set(id, message.value);
+  if (entries.length > 0 || runs.has(id)) return;
+  // Ohne Nachricht ist der Chat nicht gespeichert. Über die Liste kommt man trotzdem zum Entwurf zurück.
+  const others = summaries.filter((other) => other.id !== id);
+  const started = Boolean(message.value.trim()) || imageInput.hasImages();
+  summaries = started ? [{ id, title, projectName, updatedAt }, ...others] : others;
 }
 
 function showChat(chat: Chat) {
+  opening++;
+  keepDraft();
   current = chat;
   chats.set(chat.id, chat);
   localStorage.setItem(CHAT_STORAGE, chat.id);
@@ -321,29 +375,35 @@ function showChat(chat: Chat) {
   }
   chatView.scrollTop = chatView.scrollHeight;
   imageInput.refresh();
-  restoreText();
+  approvals.refresh();
+  message.value = drafts.get(chat.id) ?? "";
+  drafts.delete(chat.id);
   renderControls();
 }
 
-function restoreText() {
-  const text = unsent.get(current.id);
-  if (!text || message.value) return;
-  message.value = text;
-  unsent.delete(current.id);
+/** Legt einen Text nach einem Fehler in seinen Chat zurück, vor das, was dort inzwischen getippt ist. */
+function putBackText(chat: Chat, text: string) {
+  const join = (typed = "") => [text, typed].filter(Boolean).join("\n\n");
+  if (chat === current) message.value = join(message.value);
+  else drafts.set(chat.id, join(drafts.get(chat.id)));
 }
 
 // --- Chats ---
 
 async function openChat(id: string) {
+  const request = ++opening;
   if (id === current.id) return;
   try {
-    showChat(chats.get(id) ?? repair(await invoke<Chat>("load_chat", { id })));
+    const chat = chats.get(id) ?? repair(await invoke<Chat>("load_chat", { id }));
+    // Während des Ladens kann schon ein anderer Chat gewählt worden sein.
+    if (request === opening) showChat(chat);
   } catch (err) {
     note(current, String(err), true);
   }
 }
 
 async function deleteChat(id: string) {
+  if (runs.has(id)) return;
   try {
     clearTimeout(saveTimers.get(id));
     saveTimers.delete(id);
@@ -351,8 +411,9 @@ async function deleteChat(id: string) {
     summaries = summaries.filter((chat) => chat.id !== id);
     const deleted = chats.get(id);
     chats.delete(id);
-    unsent.delete(id);
+    drafts.delete(id);
     imageInput.forget(id);
+    approvals.clear(id);
     if (id === current.id) showChat(newChat(deleted));
     else renderChatList();
   } catch (err) {
@@ -372,18 +433,20 @@ function beginRun(chat: Chat, run: Pick<Run, "mode" | "goal"> & Partial<Run>): R
     ...run,
   };
   runs.set(chat.id, full);
-  if (chat === current) renderControls();
+  renderRun(chat);
   return full;
 }
 
 function endRun(chat: Chat) {
   runs.delete(chat.id);
+  approvals.clear(chat.id);
   for (const entry of stopTools(chat.entries)) update(chat, entry);
   touch(chat);
   void saveNow(chat);
-  renderControls();
+  renderRun(chat);
 }
 
+/** Ob im Projekt dieses Chats gerade noch ein anderer Chat arbeitet. */
 function projectIsBusy(chat: Chat): boolean {
   return [...runs.keys()].some((id) => id !== chat.id && samePath(chats.get(id)?.projectPath ?? "", chat.projectPath));
 }
@@ -409,17 +472,14 @@ function canSend(): boolean {
 
 async function sendMessage() {
   if (!canSend() || !imageInput.ready()) return;
-  if (!current.projectPath) {
+  const chat = current;
+  if (!chat.projectPath) {
     if (!(await chooseProject())) return;
     // Während der Ordnerwahl kann sich der Chat oder die Nachricht geändert haben.
-    if (!canSend() || !imageInput.ready()) return;
-  }
-  const chat = current;
-  if (projectIsBusy(chat)) {
-    note(chat, "In diesem Projekt arbeitet gerade schon ein anderer Chat. Bitte warte, bis er fertig ist.", true);
-    return;
+    if (chat !== current || !canSend() || !imageInput.ready()) return;
   }
 
+  const parallel = projectIsBusy(chat);
   const text = message.value.trim();
   const newImages = imageInput.take();
   const images: ImageRef[] = newImages.map(({ id, mimeType }) => ({ id, mimeType }));
@@ -442,12 +502,13 @@ async function sendMessage() {
     }
     if (!chat.entries.some(({ kind }) => kind === "user")) chat.title = titleFrom(text);
     add(chat, { kind: "user", text, images });
+    if (parallel) note(chat, PARALLEL_NOTE);
     if (chat === current) chatView.scrollTop = chatView.scrollHeight;
     touch(chat);
 
     run.waiting.add(key);
     const { id, params } = modelFor(chat, chat.agents[0].id);
-    const prompt = team ? planningPrompt(goal, chat.agents, images.length > 0) : goal;
+    const prompt = team ? planningPrompt(goal, chat.agents, images.length > 0) : soloPrompt(goal, parallel);
     await dispatch(chat, run, key, {
       text: chat.leadContext ? `${chat.leadContext}\n\n---\n\n${prompt}` : prompt,
       images,
@@ -456,8 +517,7 @@ async function sendMessage() {
       readOnly: team,
     });
   } catch (err) {
-    unsent.set(chat.id, text);
-    if (chat === current) restoreText();
+    putBackText(chat, text);
     imageInput.putBack(chat.id, newImages);
     note(chat, String(err), true);
     endRun(chat);
@@ -465,12 +525,13 @@ async function sendMessage() {
 }
 
 async function cancelRun() {
-  const run = runs.get(current.id);
+  const chat = current;
+  const run = runs.get(chat.id);
   if (!run) return;
   run.cancelled = true;
   renderControls();
   for (const agent of run.waiting) {
-    await invoke("cancel_agent", { agent }).catch((err) => note(current, String(err), true));
+    await invoke("cancel_agent", { agent }).catch((err) => note(chat, String(err), true));
   }
 }
 
@@ -487,10 +548,6 @@ function leadFinished(chat: Chat, run: Run) {
 
 async function startPlan(chat: Chat, plan: PlanEntry) {
   if (runs.has(chat.id) || plan.status !== "open") return;
-  if (projectIsBusy(chat)) {
-    note(chat, "In diesem Projekt arbeitet gerade schon ein anderer Chat. Bitte warte, bis er fertig ist.", true);
-    return;
-  }
   const missing = plan.tasks.find((task) => !chat.agents.some(({ id }) => id === task.agent));
   if (missing) {
     note(chat, `${agentName(missing.agent)} aus dem Plan gibt es nicht mehr. Bitte lass neu planen.`, true);
@@ -501,6 +558,7 @@ async function startPlan(chat: Chat, plan: PlanEntry) {
   const run = beginRun(chat, { mode: "team", goal: plan.goal, plan });
   plan.status = "running";
   update(chat, plan);
+  if (projectIsBusy(chat)) note(chat, PARALLEL_NOTE);
   try {
     await invoke("prepare_team", {
       projectPath: chat.projectPath,
@@ -542,7 +600,9 @@ async function startPlan(chat: Chat, plan: PlanEntry) {
 
 async function finishTeam(chat: Chat, run: Run, plan: PlanEntry) {
   run.mode = "merging";
-  renderControls();
+  // Jetzt arbeitet kein Agent mehr, der noch auf eine Antwort warten könnte.
+  approvals.clear(chat.id);
+  renderRun(chat);
   try {
     const outcomes = await invoke<Outcome[]>("finish_team", {
       projectPath: chat.projectPath,
@@ -568,7 +628,7 @@ async function finishTeam(chat: Chat, run: Run, plan: PlanEntry) {
 }
 
 async function mergeInterrupted(chat: Chat, plan: PlanEntry) {
-  if (runs.has(chat.id) || projectIsBusy(chat)) return;
+  if (runs.has(chat.id)) return;
   const finished = new Set(plan.tasks.map(({ agent }) => agent));
   await finishTeam(chat, beginRun(chat, { mode: "merging", goal: plan.goal, plan, finished }), plan);
 }
@@ -586,6 +646,20 @@ function settle(chat: Chat, run: Run, key: string, agent: string, ok: boolean) {
   endRun(chat);
 }
 
+function answerAgent(agent: string, requestId: string, answer: Record<string, unknown>) {
+  invoke("answer_agent", { agent, requestId, answer }).catch((err) => console.error(err));
+}
+
+/** Liest das Terminal für einen Agenten. Er bekommt immer eine Antwort, sonst würde er ewig warten. */
+function readTerminal(projectPath: string, lines: number): string | null {
+  try {
+    return terminalPanel.read(projectPath, lines);
+  } catch (err) {
+    console.error(err);
+    return null;
+  }
+}
+
 function handleEvent(event: AgentEvent) {
   if (event.type === "exited") {
     for (const [chatId, run] of [...runs]) {
@@ -600,8 +674,21 @@ function handleEvent(event: AgentEvent) {
   const [chatId, , worker] = event.agent.split(":");
   const chat = chats.get(chatId);
   const run = runs.get(chatId);
+  if (event.type === "withdrawn") return approvals.withdraw(event.agent, event.requestId);
+  if (event.type === "approval" || event.type === "terminal") {
+    const working = chat && run?.waiting.has(event.agent) && !run.cancelled;
+    if (event.type === "terminal") {
+      const text = working ? readTerminal(chat.projectPath, event.lines) : null;
+      answerAgent(event.agent, event.requestId, { text });
+    } else if (working) {
+      approvals.add(event.agent, event.requestId, event.request);
+    } else {
+      answerAgent(event.agent, event.requestId, { decision: "reject" });
+    }
+    return;
+  }
   if (!chat || !run) return;
-  const agent = worker ?? chat.agents[0].id;
+  const agent = agentOf(event.agent);
   const prefix = chat.agents.length > 1 ? `${agentName(agent)}: ` : "";
 
   switch (event.type) {
