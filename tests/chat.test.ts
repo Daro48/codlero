@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MAX_AGENTS, addAgent, addText, addTool, newChat, repair, samePath, titleFrom } from "../src/chat.ts";
-import { PLAN_MARKER, parsePlan, planningPrompt, requestText, withoutPlan, workerPrompt } from "../src/plan.ts";
-import type { Entry, PlanEntry } from "../src/types.ts";
+import {
+  PLAN_MARKER,
+  describeOutcome,
+  parsePlan,
+  planningPrompt,
+  requestText,
+  soloPrompt,
+  startHint,
+  withoutPlan,
+  workerPrompt,
+} from "../src/plan.ts";
+import type { Entry, Outcome, PlanEntry } from "../src/types.ts";
 
 const block = (value: unknown) => `Erst so, dann so.\n\n${PLAN_MARKER}\n${JSON.stringify(value)}\n\`\`\``;
 
@@ -85,6 +95,44 @@ test("eine Nachricht nur mit Bildern bekommt Titel und Ersatztext", () => {
   assert.equal(titleFrom(""), "Bild");
   assert.match(requestText(""), /nur Bilder/);
   assert.equal(requestText("Hallo"), "Hallo");
+});
+
+test("ein einzelner Agent erfährt nur von einem anderen Chat, wenn einer arbeitet", () => {
+  assert.equal(soloPrompt("Baue eine Uhr", false), "Baue eine Uhr");
+  const prompt = soloPrompt("Baue eine Uhr", true);
+  assert.match(prompt, /^Baue eine Uhr\n/);
+  assert.match(prompt, /anderer Chat ändert hier gleichzeitig Dateien/);
+  assert.match(prompt, /direkt vor dem Ändern neu/);
+  assert.match(prompt, /fremde Änderungen nicht zurück/);
+  assert.match(prompt, /reset, checkout, stash, clean/);
+});
+
+test("der Hinweis vor dem Start warnt vor halbfertigen Änderungen anderer Chats", () => {
+  const states = [
+    { isRepo: false, changes: 0 },
+    { isRepo: true, changes: 3 },
+    { isRepo: true, changes: 0 },
+  ];
+  for (const state of states) {
+    assert.doesNotMatch(startHint(state, false), /anderer Chat/);
+    assert.match(startHint(state, true), /anderer Chat[\s\S]*halbfertige Änderungen/);
+  }
+  assert.match(startHint(states[1], false), /\(3\)/);
+});
+
+test("eine gescheiterte Übernahme nennt Grund und Branch", () => {
+  const failed: Outcome = {
+    agentId: "a2",
+    status: "failed",
+    branch: "codlero/c1-p1-a2",
+    files: ["a.txt"],
+    message: "Im Projektordner sind offene Änderungen: a.txt",
+  };
+  const text = describeOutcome(failed);
+  assert.match(text, /^Agent 2: /);
+  assert.match(text, /liegt auf dem Branch codlero\/c1-p1-a2\. Im Projektordner sind offene Änderungen: a\.txt$/);
+  // Ließ sich die Arbeit nicht sichern, liegt sie auch auf keinem Branch.
+  assert.doesNotMatch(describeOutcome({ ...failed, branch: "" }), /Branch/);
 });
 
 test("vergleicht Pfade unter Windows ohne Groß- und Kleinschreibung", () => {

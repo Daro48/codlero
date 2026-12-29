@@ -52,6 +52,11 @@ export function createGitPanel(
   /** Führt eine Aktion aus und zeigt danach den neuen Stand. */
   async function act(label: string, success: string, command: string, args: Record<string, unknown> = {}) {
     if (working) return false;
+    // Seit dem letzten Zeichnen kann ein Chat zu arbeiten begonnen haben.
+    if (command !== "git_set_remote" && context.projectBusy()) {
+      void refresh();
+      return false;
+    }
     const projectPath = context.projectPath();
     working = true;
     for (const node of body.querySelectorAll("button")) node.disabled = true;

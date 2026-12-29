@@ -117,7 +117,7 @@ function renderPlan(node: HTMLElement, plan: PlanEntry, actions: PlanActions) {
   node.replaceChildren(head, list);
 
   if (plan.status === "open") {
-    const hint = make("p", "hint");
+    const hint = make("p", "hint git-hint");
     void actions.gitHint().then((text) => (hint.textContent = text));
     const row = make("div", "row");
     row.append(

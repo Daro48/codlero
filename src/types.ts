@@ -1,3 +1,5 @@
+import type { ApprovalRequest } from "./approvals.ts";
+
 export type Model = { id: string; name: string; params: { id: string; value: string }[] };
 
 /** `id` ist "a1", "a2", … und bleibt im Verlauf gültig, auch wenn der Agent entfernt wird. */
@@ -46,6 +48,7 @@ export type ChatSummary = Pick<Chat, "id" | "title" | "projectName" | "updatedAt
 export type Outcome = {
   agentId: string;
   status: "merged" | "unchanged" | "conflict" | "kept" | "failed";
+  /** Leer, wenn die Arbeit nicht auf ihrem Branch gesichert werden konnte. */
   branch: string;
   files: string[];
   message: string | null;
@@ -57,6 +60,10 @@ export type AgentEvent =
   | { type: "text"; agent: string; text: string }
   | { type: "tool"; agent: string; callId: string; name: string; status: string }
   | { type: "note"; agent: string; text: string }
+  | { type: "approval"; agent: string; requestId: string; request: ApprovalRequest }
+  | { type: "withdrawn"; agent: string; requestId: string }
+  /** Der Agent will die letzten Zeilen aus dem Terminal seines Projekts lesen. */
+  | { type: "terminal"; agent: string; requestId: string; lines: number }
   | { type: "done"; agent: string; status: string; message?: string; tokens?: number }
   | { type: "error"; agent: string; kind: string; message: string }
   | { type: "exited" };

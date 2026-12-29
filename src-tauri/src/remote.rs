@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::git::{check_top, commit_all, git, is_repo, lines};
+use crate::git::{check_top, commit_all, git, is_repo, lines, lock};
 
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,6 +88,7 @@ pub async fn commit(project: &Path, message: &str) -> Result<(), String> {
     if message.is_empty() {
         return Err("Bitte schreib eine kurze Nachricht zum Commit.".into());
     }
+    let _guard = lock(project).await;
     check_top(project).await?;
     if git(project, &["status", "--porcelain"]).await?.is_empty() {
         return Err("Es gibt nichts zu committen.".into());
@@ -123,12 +124,14 @@ pub fn check_url(url: &str) -> Result<&str, String> {
 }
 
 pub async fn set_remote(project: &Path, url: &str) -> Result<(), String> {
+    let _guard = lock(project).await;
     check_top(project).await?;
     // Entfernen statt ändern, damit der Stand des alten Servers nicht für den neuen gilt.
     let _ = git(project, &["remote", "remove", "origin"]).await;
     git(project, &["remote", "add", "origin", url]).await.map(drop)
 }
 
+/// Läuft ohne Sperre: Push ändert den Arbeitsstand nicht, und beim Anmelden kann er lange dauern.
 pub async fn push(project: &Path) -> Result<(), String> {
     check_top(project).await?;
     if git(project, &["symbolic-ref", "-q", "HEAD"]).await.is_err() {
@@ -225,6 +228,24 @@ mod tests {
 
         set_remote(&dir, "https://example.com/a/b.git").await.unwrap();
         assert_eq!(overview(&dir).await.unwrap().ahead, None);
+    }
+
+    #[tokio::test]
+    async fn wartet_auf_andere_git_schritte_im_projekt() {
+        use std::time::Duration;
+        use tokio::time::timeout;
+        let short = Duration::from_millis(200);
+
+        let base = temp("lock");
+        let dir = project(&base, "projekt").await;
+        let guard = lock(&dir).await;
+        assert!(timeout(short, commit(&dir, "Stand")).await.is_err());
+        assert!(timeout(short, set_remote(&dir, "https://example.com/a/b.git")).await.is_err());
+        assert!(timeout(Duration::from_secs(30), overview(&dir)).await.unwrap().is_ok());
+
+        drop(guard);
+        commit(&dir, "Stand").await.unwrap();
+        set_remote(&dir, "https://example.com/a/b.git").await.unwrap();
     }
 
     #[tokio::test]
