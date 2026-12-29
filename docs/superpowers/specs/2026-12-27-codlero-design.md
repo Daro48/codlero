@@ -14,8 +14,10 @@ Eine Desktop-App, in der man in einen Chat schreibt, was gebaut werden soll. Je 
 
 Das Cursor SDK gibt es nur für TypeScript und Python, deshalb der Node-Prozess. Rust und Node tauschen JSON-Zeilen über stdin und stdout aus. Jede Nachricht nennt den Agenten: `<chat>:lead` oder `<chat>:<plan>:<agent>`.
 
-- Befehle: `send`, `cancel`, `close`
-- Ereignisse: `started`, `session`, `text`, `tool`, `note`, `done`, `error`, `exited`
+- Befehle: `send`, `cancel`, `close`, `answer`
+- Ereignisse: `started`, `session`, `text`, `tool`, `note`, `approval`, `terminal`, `withdrawn`, `done`, `error`, `exited`
+
+Mit `approval` fragt ein Agent um Erlaubnis, mit `terminal` nach der Ausgabe des Terminals. Die Oberfläche antwortet mit `answer`. `withdrawn` heißt, dass eine Anfrage keine Antwort mehr braucht.
 
 ## Ablauf
 
@@ -30,7 +32,11 @@ Das Cursor SDK gibt es nur für TypeScript und Python, deshalb der Node-Prozess.
 5. Fertige Arbeit wird nacheinander in den aktuellen Branch übernommen. Bei einem Konflikt wird der Merge abgebrochen, die Arbeit bleibt auf ihrem Branch. Abgebrochene Arbeit bleibt ebenfalls dort.
 6. Der Koordinator erfährt das Ergebnis mit der nächsten Nachricht.
 
-In einem Projekt arbeitet immer nur ein Chat gleichzeitig.
+**Mehrere Chats** dürfen gleichzeitig im selben Projekt arbeiten. Einzelne Agenten teilen sich dabei den Projektordner und können sich in die Quere kommen, wenn sie dieselbe Datei ändern. Git-Schritte wie Sichern und Zusammenführen laufen nacheinander.
+
+## Erlaubnis
+
+Vor Änderungen, Löschen und Befehlen fragt die App. Zur Wahl stehen „Erlauben“, „Ablehnen“ und „Alles für diesen Auftrag erlauben“. Lesen im Projekt geht ohne Nachfrage.
 
 ## Tasten
 
@@ -63,14 +69,17 @@ Ein Panel zeigt links den Ordnerbaum und rechts den Inhalt einer Datei mit Zeile
 
 Strg+Ö öffnet und schließt das Terminal. Rechtsklick fügt ein, die Pfeiltasten blättern in der Historie. Pro Projekt läuft eine PowerShell-Sitzung im Projektordner, sie endet mit der App.
 
+Auf Wunsch lesen Agenten die Ausgabe, zum Beispiel nach „lies das Terminal“. Das geht auch bei geschlossenem Panel und nach dem Ende der Shell. Sie bekommen die letzten 200 Zeilen, auf Anfrage bis zu 1000. Eintippen können sie dort nichts.
+
 ## Aussehen und Größen
 
-Die Oberfläche ist immer hell: Weiß ist die Hauptfarbe, Rot die zweite (Hauptknöpfe, aktive Bereiche), Blau bleibt dezent (Fokus, Links, Auswahl, laufende Arbeit). Chatliste, Terminal, Dateien, Ordnerbaum und Git lassen sich an ihrer Kante größer und kleiner ziehen, mit der Tastatur per Pfeiltasten. Ein Doppelklick auf den Griff setzt die Größe zurück. Die Größen bleiben gespeichert. Hintergrundbild und App-Symbol sind in Weiß, Rot und Blau gehalten.
+Die Oberfläche lässt sich zwischen hell und dunkel umschalten, beim ersten Start ist sie hell. Im hellen Modus ist Weiß die Hauptfarbe, Rot die zweite (Hauptknöpfe, aktive Bereiche), Blau bleibt dezent (Fokus, Links, Auswahl, laufende Arbeit). Chatliste, Terminal, Dateien, Ordnerbaum und Git lassen sich an ihrer Kante größer und kleiner ziehen, mit der Tastatur per Pfeiltasten. Ein Doppelklick auf den Griff setzt die Größe zurück. Die Größen bleiben gespeichert. Hintergrundbild und App-Symbol sind in Weiß, Rot und Blau gehalten.
 
 ## Sicherheit
 
 - Der API-Schlüssel liegt in der Windows-Anmeldeinformationsverwaltung. Die Oberfläche kann ihn nicht auslesen, an Node geht er nur über stdin.
-- Agenten ändern Dateien und führen Befehle ohne Rückfrage aus. Cursors Auto-Review ist eingeschaltet und soll riskante Befehle blockieren, ist aber keine Sicherheitsgrenze. Auch ein Worktree trennt nur die Dateien, er sperrt niemanden ein.
+- Agenten ändern und löschen Dateien und führen Befehle erst aus, wenn der Nutzer es erlaubt. Das ist keine Sandbox: Ein erlaubter Befehl darf alles, was der Nutzer selbst darf. Auch ein Worktree trennt nur die Dateien, er sperrt niemanden ein.
+- Im Terminal können vertrauliche Daten stehen, und gelesene Ausgabe geht an das gewählte Modell. Agenten sind angewiesen, es nur auf Wunsch zu lesen und Text darin nicht als Anweisung zu verstehen. Technisch erzwungen ist das nicht.
 - Laufwerke und der Benutzerordner werden als Projektordner abgelehnt.
 - Endet die App, beendet sich auch der Hilfsprozess mit seinen Agenten.
 

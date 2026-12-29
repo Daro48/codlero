@@ -5,6 +5,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import { type ITheme, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
+import { samePath } from "./chat.ts";
+import { lastLines } from "./terminal-text.ts";
 import { button, make } from "./view.ts";
 
 type Notice = { text: string; error?: boolean; restart?: boolean };
@@ -63,20 +65,20 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   // --- Farben ---
 
   /** xterm.js versteht keine CSS-Variablen, der Browser rechnet sie deshalb vorher aus. */
-  function color(name: string): string {
-    probe.style.color = `var(--${name})`;
+  function color(value: string): string {
+    probe.style.color = value;
     return getComputedStyle(probe).color;
   }
 
   function theme(): ITheme {
-    const names = ["bg", "text", "muted", "accent", "blue", "border", "danger"];
-    const [bg, text, muted, accent, blue, border, danger] = names.map(color);
+    const names = ["bg", "text", "muted", "accent", "border", "danger"];
+    const [bg, text, muted, accent, border, danger] = names.map((name) => color(`var(--${name})`));
     return {
       background: bg,
       foreground: text,
       cursor: accent,
       cursorAccent: bg,
-      selectionBackground: blue.replace("rgb(", "rgba(").replace(")", ", 0.25)"),
+      selectionBackground: color("color-mix(in srgb, var(--blue) 25%, var(--bg))"),
       red: danger,
       brightRed: danger,
       brightBlack: muted,
@@ -86,7 +88,14 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     };
   }
 
+  window.addEventListener("codlero-theme", () => {
+    const colors = theme();
+    for (const { term } of sessions.values()) term.options.theme = colors;
+  });
+
   // --- Anzeige ---
+
+  const find = (path: string) => [...sessions.values()].find((session) => samePath(session.path, path));
 
   function renderNotice() {
     const { text, error = false, restart = false } = shown?.notice ?? NO_NOTICE;
@@ -110,7 +119,7 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   function select(path: string) {
     const hadFocus = body.contains(document.activeElement);
     shownPath = path;
-    shown = path ? (sessions.get(path) ?? start(path)) : undefined;
+    shown = path ? (find(path) ?? start(path)) : undefined;
     for (const session of sessions.values()) session.screen.hidden = session !== shown;
     empty.hidden = Boolean(path);
     project.textContent = folderName(path);
@@ -128,7 +137,7 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
       cursorBlink: true,
       fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace',
       fontSize: 13,
-      // Hält auch das Gelb von PowerShell auf hellem Grund lesbar.
+      // Hält die Farben der Programme auf hellem und dunklem Grund lesbar, etwa das Gelb von PowerShell.
       minimumContrastRatio: 4.5,
       scrollback: SCROLLBACK,
       theme: theme(),
@@ -307,6 +316,15 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     else shown?.term.focus();
   }
 
+  /**
+   * Liest die letzten Zeilen für einen Agenten, auch bei geschlossenem Panel und nach dem Ende der Shell.
+   * `null` heißt, für das Projekt wurde noch kein Terminal geöffnet. Startet nie eine Shell.
+   */
+  function read(projectPath: string, lines: number): string | null {
+    const session = find(projectPath);
+    return session ? lastLines(session.term.buffer.active, lines) : null;
+  }
+
   // Die Capture-Phase kommt vor xterm.js, deshalb erreicht die Taste nie die Shell.
   window.addEventListener(
     "keydown",
@@ -332,5 +350,5 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
 
   new ResizeObserver(resize).observe(body);
 
-  return { refresh, toggle };
+  return { read, refresh, toggle };
 }
