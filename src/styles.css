@@ -20,6 +20,15 @@
   --danger-soft: color-mix(in srgb, var(--danger) 7%, var(--surface));
   --code-bg: #f5f7fb;
 
+  /* Rot und Blau als Fläche und als Schrift. Im Dunkeln braucht beides verschiedene Töne. */
+  --accent-text: var(--accent);
+  --accent-hover: color-mix(in srgb, var(--accent) 88%, var(--text));
+  --on-blue: var(--on-accent);
+
+  --handle: color-mix(in srgb, var(--muted) 45%, transparent);
+  --scrollbar: color-mix(in srgb, var(--muted) 50%, transparent);
+  --chat-image: url("./assets/background.svg");
+
   --radius-small: 6px;
   --radius: 8px;
   --radius-large: 14px;
@@ -33,7 +42,40 @@
   font: 15px/1.55 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color: var(--text);
   background: var(--bg);
-  scrollbar-color: color-mix(in srgb, var(--muted) 50%, transparent) transparent;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+/* Dunkler Modus. Gleicher Charakter, nur mit fast schwarzen Flächen. theme.ts schaltet ihn um. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111214;
+  --surface: #17181b;
+  --border: #2f3238;
+  --text: #e6e7ea;
+  --muted: #a3a8b2;
+  --accent: #d01a37;
+  --on-accent: #ffffff;
+  --blue: #86aef5;
+  --danger: #f58d8d;
+  --warning: #e3ad5c;
+
+  --hover: #24262b;
+  --field-border: #737985;
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  --blue-soft: color-mix(in srgb, var(--blue) 15%, var(--surface));
+  --danger-soft: color-mix(in srgb, var(--danger) 11%, var(--surface));
+  --code-bg: #1b1d21;
+
+  --accent-text: #ff6b76;
+  --accent-hover: color-mix(in srgb, var(--accent) 90%, var(--text));
+  --on-blue: var(--bg);
+
+  --handle: color-mix(in srgb, var(--muted) 65%, transparent);
+  --scrollbar: color-mix(in srgb, var(--muted) 60%, transparent);
+  --chat-image: url("./assets/background-dark.svg");
+
+  --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 16px rgb(0 0 0 / 30%);
+  --shadow-overlay: 0 8px 32px rgb(0 0 0 / 65%);
 }
 
 * {
@@ -134,7 +176,7 @@ textarea:where(:not(.xterm-helper-textarea)) {
 }
 
 .primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, var(--text));
+  background: var(--accent-hover);
 }
 
 .danger {
@@ -201,7 +243,7 @@ textarea:where(:not(.xterm-helper-textarea)) {
   height: var(--topbar-height);
   margin-bottom: -10px;
   padding-inline: 8px;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 17px;
   line-height: var(--topbar-height);
   letter-spacing: -0.01em;
@@ -246,7 +288,7 @@ textarea:where(:not(.xterm-helper-textarea)) {
   inset: 8px auto 8px 0;
   width: 3px;
   border-radius: 3px;
-  background: var(--accent);
+  background: var(--accent-text);
 }
 
 #chat-list button {
@@ -351,9 +393,9 @@ li:hover .chat-delete,
 
 .topbar button[aria-pressed="true"],
 #key-button[aria-expanded="true"] {
-  border-color: var(--accent);
+  border-color: var(--accent-text);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .topbar .project {
@@ -368,8 +410,14 @@ li:hover .chat-delete,
   text-overflow: ellipsis;
 }
 
+/* Der Knopf für hell und dunkel zeigt das Aussehen, zu dem er wechselt. */
+:root[data-theme="dark"] .theme-moon,
+:root:not([data-theme="dark"]) .theme-sun {
+  display: none;
+}
+
 /* Wird die Kopfzeile schmal, bleiben die Symbole. Der Name ist weiter vorlesbar. */
-@container (max-width: 600px) {
+@container (max-width: 690px) {
   .label {
     position: absolute;
     width: 1px;
@@ -411,7 +459,7 @@ li:hover .chat-delete,
   /* Beidseitig, damit der Verlauf mittig über dem Eingabefeld steht. */
   scrollbar-gutter: stable both-edges;
 
-  /* Hintergrundbild. Ein weißer Schleier hält den Text lesbar, in der Lesespalte am stärksten.
+  /* Hintergrundbild. Ein Schleier in der Grundfarbe hält den Text lesbar, in der Lesespalte am stärksten.
      Mit Nachrichten im Verlauf tritt das Bild zurück, unten läuft es zum Eingabefeld hin aus. */
   --veil-column: color-mix(in srgb, var(--bg) 92%, transparent);
   --veil-side: color-mix(in srgb, var(--bg) 78%, transparent);
@@ -426,7 +474,7 @@ li:hover .chat-delete,
       var(--veil-column) var(--veil-start) var(--veil-end),
       var(--veil-side) calc(var(--veil-end) + 80px)
     ),
-    url("./assets/background.svg") center / 100% 100% no-repeat var(--bg);
+    var(--chat-image) center / 100% 100% no-repeat var(--bg);
 }
 
 /* Auf der Startansicht ist das Bild deutlich zu sehen, der Text ist dort schmaler. */
@@ -499,7 +547,7 @@ li:hover .chat-delete,
   content: "✓";
   border-color: var(--blue);
   background: var(--blue);
-  color: var(--on-accent);
+  color: var(--on-blue);
 }
 
 .steps li:not(:last-child)::after {
@@ -662,7 +710,7 @@ code {
 }
 
 .plan[data-status="open"] {
-  --state: var(--accent);
+  --state: var(--accent-text);
 }
 
 .plan[data-status="running"],
@@ -748,6 +796,14 @@ code {
 
 .plan .row {
   margin-top: 10px;
+}
+
+/* Anfragen der Agenten. Der Inhalt bringt sein eigenes Aussehen mit. */
+
+#approvals {
+  flex: none;
+  min-width: 0;
+  padding-inline: 20px;
 }
 
 /* Eingabe und Agenten */
@@ -944,7 +1000,7 @@ code {
   height: 32px;
   margin: auto;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--muted) 45%, transparent);
+  background: var(--handle);
   transition: background-color 120ms;
 }
 
@@ -1098,6 +1154,10 @@ code {
 
   #chat {
     padding: 18px 2px;
+  }
+
+  #approvals {
+    padding-inline: 12px;
   }
 
   #composer {
