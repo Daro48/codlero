@@ -1,0 +1,150 @@
+/* Anfragen der Agenten über dem Composer: was passieren soll und die Knöpfe zum Erlauben und Ablehnen. */
+
+#approvals {
+  flex: none;
+  padding: 0 20px 10px;
+}
+
+#approvals > * {
+  max-width: var(--column);
+  margin-inline: auto;
+}
+
+.approval-count {
+  margin-block: 0 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Die älteste Anfrage steht unten, neue kommen oben dazu. Der Bereich wächst nach oben und scrollt
+   vom unteren Rand aus, deshalb bleiben vorhandene Knöpfe dabei genau an ihrer Stelle. */
+.approval-list {
+  max-height: 40vh;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 8px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.approval-card {
+  flex: none;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warning);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.approval-card:focus-visible,
+.approval-code:focus-visible {
+  outline-offset: -2px;
+}
+
+.approval-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.approval-agent {
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.approval-line,
+.approval-warning,
+.approval-error {
+  margin: 4px 0 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.approval-name {
+  color: var(--muted);
+}
+
+.approval-value {
+  white-space: pre-wrap;
+}
+
+.approval-warning {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.approval-error {
+  color: var(--danger);
+}
+
+.approval-code {
+  max-height: 16vh;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--code-bg);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+  /* Umbrechen statt seitlich scrollen, damit kein Teil eines Befehls unbemerkt bleibt. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+.approval-added,
+.approval-removed,
+.approval-same,
+.approval-gap {
+  display: block;
+  margin-inline: -10px;
+  padding-inline: 10px;
+}
+
+.approval-added {
+  background: light-dark(#e2f4e6, #16361f);
+  color: light-dark(#14532d, #b4e6c0);
+}
+
+.approval-removed {
+  background: light-dark(#fde7e8, #43191d);
+  color: light-dark(#8a1220, #f5bcc0);
+}
+
+.approval-gap {
+  color: var(--muted);
+}
+
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* Abstand zu den beiden anderen, damit niemand aus Versehen gleich alles erlaubt. */
+.approval-all {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+/* Nur für Screenreader. */
+.approval-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (max-width: 860px) {
+  #approvals {
+    padding: 0 12px 8px;
+  }
+}
