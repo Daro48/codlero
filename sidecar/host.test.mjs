@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { createHost } from "./host.mjs";
+import { createHost, diffOf } from "./host.mjs";
 import { toModel } from "./models.mjs";
 
 class AuthenticationError extends Error {}
@@ -12,9 +15,9 @@ class AgentNotFoundError extends Error {}
 /** Nachbau des SDK, damit die Tests weder Schlüssel noch Guthaben brauchen. */
 function fakeSdk({ onSend, onCreate, onResume } = {}) {
   const log = { created: [], resumed: [], disposed: 0 };
-  const handle = (agentId) => ({
+  const handle = (agentId, agentOptions) => ({
     agentId,
-    send: (text, options) => onSend(text, options),
+    send: (text, options) => onSend(text, options, agentOptions),
     async [Symbol.asyncDispose]() {
       log.disposed += 1;
     },
@@ -29,12 +32,12 @@ function fakeSdk({ onSend, onCreate, onResume } = {}) {
       async create(options) {
         await onCreate?.(options);
         log.created.push(options);
-        return handle(`agent-${log.created.length}`);
+        return handle(`agent-${log.created.length}`, options);
       },
       async resume(id, options) {
         await onResume?.(id);
         log.resumed.push({ id, options });
-        return handle(id);
+        return handle(id, options);
       },
     },
   };
@@ -146,7 +149,7 @@ test("setzt die Unterhaltung mit anderem Modell und nur mit Leserechten fort", a
   assert.equal(log.disposed, 1);
   assert.equal(log.resumed[0].id, "agent-1");
   assert.equal(log.resumed[0].options.model.id, "claude");
-  assert.deepEqual(log.resumed[0].options.tools, ["read", "grep", "glob", "ls"]);
+  assert.deepEqual(log.resumed[0].options.tools, ["read", "grep", "glob", "ls", "mcp"]);
 });
 
 test("setzt nach einem Neustart fort oder beginnt neu, wenn nichts da ist", async () => {
@@ -255,4 +258,379 @@ test("übernimmt die Standardvariante eines Modells", () => {
     { id: "claude", name: "Claude", params },
   );
   assert.deepEqual(toModel({ id: "x" }), { id: "x", name: "x", params: [] });
+});
+
+// --- Anfragen an den Nutzer ---
+
+const shell = { kind: "shell", toolCallId: "t1", command: "npm test", workingDirectory: "C:/projekt" };
+
+/** Ein Auftrag, dessen einziger Schritt `work` ist. Er endet, sobald der fertig ist, oder beim Abbrechen. */
+function asking(work, extra = {}) {
+  const results = [];
+  const kit = setup({
+    onSend: async (_text, _options, { local }) => {
+      const run = endlessRun();
+      const controller = new AbortController();
+      const { cancel } = run;
+      run.cancel = async () => {
+        controller.abort();
+        await cancel();
+      };
+      void Promise.resolve(work(local, controller.signal)).then(
+        (result) => {
+          results.push(result);
+          void cancel();
+        },
+        (err) => {
+          results.push(err);
+          void cancel();
+        },
+      );
+      return { ...run, wait: async () => ({ status: controller.signal.aborted ? "cancelled" : "finished" }) };
+    },
+    ...extra,
+  });
+  const of = (type) => kit.events.filter((event) => event.type === type);
+  const reply = (event, answer) =>
+    kit.host.handle({ type: "answer", agent: event.agent, requestId: event.requestId, answer });
+  return { ...kit, results, of, reply };
+}
+
+const askShell = (local, signal) => local.onToolApproval(shell, { signal });
+
+/** Wartet, bis eine Bedingung gilt. Dateizugriffe brauchen mehr als einen Durchlauf. */
+async function until(condition) {
+  for (let i = 0; i < 500; i++) {
+    if (condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  assert.fail("Die Bedingung wurde nicht erfüllt.");
+}
+
+test("fragt immer selbst und lässt kein Werkzeug zu, das ungefragt schreibt", async () => {
+  const { host, log } = setup({ onSend: finished });
+  await host.handle(command());
+  await host.handle(command({ readOnly: true }));
+  const work = log.created[0];
+  const planning = log.resumed[0].options;
+
+  for (const { local } of [work, planning]) {
+    assert.equal(typeof local.onToolApproval, "function");
+    assert.equal("autoReview" in local, false);
+    assert.equal("sandboxOptions" in local, false);
+  }
+  for (const name of ["edit", "applyAgentDiff", "generateImage", "task"]) {
+    assert.equal(work.tools.includes(name), false, name);
+  }
+  assert.ok(work.tools.includes("shell") && work.tools.includes("mcp"));
+  assert.ok("edit_file" in work.local.customTools && "write_file" in work.local.customTools);
+  // Beim Planen bleibt nur das Terminal.
+  assert.ok(Object.keys(planning.local.customTools).length > 0);
+  assert.equal("edit_file" in planning.local.customTools || "write_file" in planning.local.customTools, false);
+});
+
+test("wartet auf die Erlaubnis und gibt sie weiter", async () => {
+  const { host, of, reply, results, events } = asking(askShell);
+  const running = host.handle(command());
+  await nextTick();
+
+  const [request] = of("approval");
+  assert.equal(request.agent, "chat:lead");
+  assert.deepEqual(request.request, shell);
+  assert.deepEqual(results, []);
+
+  await reply(request, { decision: "allow" });
+  await running;
+  assert.deepEqual(results, [{ kind: "approved" }]);
+  assert.equal(of("withdrawn").length, 0);
+  assert.equal(events.at(-1).status, "finished");
+});
+
+test("gibt eine Ablehnung mit Grund an den Agenten weiter", async () => {
+  const { host, of, reply, results } = asking(askShell);
+  const running = host.handle(command());
+  await nextTick();
+  await reply(of("approval")[0], { decision: "reject", reason: "Nimm pnpm." });
+  await running;
+  assert.equal(results[0].kind, "rejected");
+  assert.match(results[0].reason, /Der Nutzer hat das abgelehnt\. Grund: Nimm pnpm\. .*nicht auf einem anderen Weg/);
+});
+
+test("lehnt bei kaputten Antworten und unbekannten Vorgängen ab", async () => {
+  for (const answer of [undefined, null, "allow", {}, { decision: "ALLOW" }, { decision: true }, { reason: 5 }]) {
+    const { host, of, reply, results } = asking(askShell);
+    const running = host.handle(command());
+    await nextTick();
+    await reply(of("approval")[0], answer);
+    await running;
+    assert.equal(results[0].kind, "rejected", JSON.stringify(answer));
+  }
+  for (const request of [{ kind: "neu", toolCallId: "t1" }, {}, undefined]) {
+    const { host, of, results } = asking((local, signal) => local.onToolApproval(request, { signal }));
+    await host.handle(command());
+    assert.equal(results[0].kind, "rejected");
+    assert.equal(of("approval").length, 0);
+  }
+});
+
+test("ignoriert falsche, fremde und doppelte Antworten", async () => {
+  const { host, of, reply, results } = asking(askShell);
+  const running = host.handle(command());
+  await nextTick();
+  const [request] = of("approval");
+  await reply({ ...request, requestId: "falsch" }, { decision: "allow" });
+  await reply({ ...request, agent: "chat:anderer" }, { decision: "allow" });
+  await nextTick();
+  assert.deepEqual(results, []);
+
+  await reply(request, { decision: "reject" });
+  await reply(request, { decision: "allow" });
+  await running;
+  assert.equal(results.length, 1);
+  assert.equal(results[0].kind, "rejected");
+});
+
+test("zieht die Anfrage zurück, wenn der Auftrag abgebrochen oder geschlossen wird", async () => {
+  for (const stop of [{ type: "cancel", agent: "chat:lead" }, { type: "close", prefix: "chat:" }]) {
+    const { host, of, reply, results, events } = asking(askShell);
+    const running = host.handle(command());
+    await nextTick();
+    const [request] = of("approval");
+    await host.handle(stop);
+    await running;
+
+    assert.deepEqual(of("withdrawn"), [{ type: "withdrawn", agent: "chat:lead", requestId: request.requestId }]);
+    assert.equal(results[0].kind, "rejected");
+    assert.equal(events.at(-1).status, "cancelled");
+    await reply(request, { decision: "allow" });
+    assert.equal(results.length, 1);
+  }
+});
+
+test("zieht die Anfrage zurück, wenn nur der Vorgang abgebrochen wird", async () => {
+  const controller = new AbortController();
+  const { host, of, results } = asking((local) => local.onToolApproval(shell, { signal: controller.signal }));
+  const running = host.handle(command());
+  await nextTick();
+  controller.abort();
+  await running;
+  assert.equal(of("withdrawn").length, 1);
+  assert.equal(results[0].kind, "rejected");
+});
+
+test("lässt keine Anfrage stehen, wenn der Auftrag endet", async () => {
+  let late;
+  const { host, events } = setup({
+    onSend: async (_text, _options, { local }) => {
+      late = local.onToolApproval;
+      void local.onToolApproval(shell, {});
+      return simpleRun({ result: { status: "finished" } });
+    },
+  });
+  await host.handle(command());
+  assert.deepEqual(events.slice(-2).map(({ type }) => type), ["withdrawn", "done"]);
+
+  // Auch danach fragt niemand mehr, ein übrig gebliebener Vorgang wird abgelehnt.
+  assert.equal((await late(shell, {})).kind, "rejected");
+  assert.equal(events.at(-1).type, "done");
+});
+
+test("hält die Anfragen mehrerer Agenten auseinander", async () => {
+  const { host, of, reply, results } = asking(askShell);
+  const first = host.handle(command({ agent: "chat:plan:a1" }));
+  const second = host.handle(command({ agent: "chat:plan:a2" }));
+  await nextTick();
+  const [one, two] = of("approval");
+  assert.deepEqual([one.agent, two.agent], ["chat:plan:a1", "chat:plan:a2"]);
+  assert.notEqual(one.requestId, two.requestId);
+
+  await reply(two, { decision: "allow" });
+  await second;
+  assert.deepEqual(results, [{ kind: "approved" }]);
+  assert.equal(of("withdrawn").length, 0);
+  await reply(one, { decision: "reject" });
+  await first;
+  assert.equal(results[1].kind, "rejected");
+});
+
+test("zeigt denselben Vorgang nach einem Neuversuch des SDK nur einmal", async () => {
+  const other = { ...shell, toolCallId: "t2" };
+  const { host, of, reply, results } = asking((local, signal) =>
+    Promise.all([shell, { ...shell }, other].map((request) => local.onToolApproval(request, { signal }))),
+  );
+  const running = host.handle(command());
+  await nextTick();
+  assert.deepEqual(of("approval").map(({ request }) => request.toolCallId), ["t1", "t2"]);
+  await reply(of("approval")[0], { decision: "allow" });
+  await reply(of("approval")[1], { decision: "reject" });
+  await running;
+  assert.deepEqual(results[0].map(({ kind }) => kind), ["approved", "approved", "rejected"]);
+});
+
+test("kürzt sehr lange Änderungen und sagt das dazu", async () => {
+  const write = { kind: "write", path: "C:/projekt/a.txt", isNewFile: true };
+  const { host, of, reply } = asking((local, signal) =>
+    Promise.all([200000, 200001].map((n) => local.onToolApproval({ ...write, diff: "x".repeat(n) }, { signal }))),
+  );
+  const running = host.handle(command());
+  await nextTick();
+  const [short, long] = of("approval");
+  assert.equal("truncated" in short.request, false);
+  assert.equal(long.request.diff.length, 200000);
+  assert.equal(long.request.truncated, true);
+  await reply(short, { decision: "allow" });
+  await reply(long, { decision: "allow" });
+  await running;
+});
+
+test("reicht das Terminal an die Oberfläche weiter", async () => {
+  // Welches Werkzeug den Inhalt holt, legt terminal-tool.mjs fest.
+  const readTerminal = (local, signal) => {
+    const [tool] = Object.entries(local.customTools).filter(([name]) => !/^(edit|write)_file$/.test(name));
+    return tool[1].execute({}, { signal });
+  };
+  const { host, of, reply, results } = asking(readTerminal);
+  const running = host.handle(command());
+  await until(() => of("terminal").length === 1);
+  const [request] = of("terminal");
+  assert.equal(request.agent, "chat:lead");
+  assert.equal(typeof request.lines, "number");
+  await reply(request, { text: "Fehler in Zeile 3" });
+  await running;
+  assert.match(JSON.stringify(results[0]), /Fehler in Zeile 3/);
+
+  const stopped = asking(readTerminal);
+  const cancelled = stopped.host.handle(command());
+  await until(() => stopped.of("terminal").length === 1);
+  await stopped.host.handle({ type: "cancel", agent: "chat:lead" });
+  await cancelled;
+  assert.equal(stopped.of("withdrawn").length, 1);
+});
+
+// --- Dateien ändern ---
+
+/** Führt Schreibwerkzeuge in einem eigenen Ordner aus. */
+async function inFolder(t, files, work) {
+  const cwd = await mkdtemp(join(tmpdir(), "codlero-test-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  for (const [name, text] of Object.entries(files)) await writeFile(join(cwd, name), text);
+  const kit = asking((local, signal) =>
+    work((tool, args) => local.customTools[tool].execute(args, { signal }).catch((err) => err)),
+  );
+  const running = kit.host.handle(command({ cwd }));
+  const request = async (index) => {
+    await until(() => kit.of("approval").length > index);
+    return kit.of("approval")[index];
+  };
+  return { ...kit, cwd, running, request, read: (name) => readFile(join(cwd, name), "utf8") };
+}
+
+test("ändert eine Datei erst nach der Erlaubnis und behält ihre Zeilenenden", async (t) => {
+  const kit = await inFolder(t, { "a.txt": "eins\r\nzwei\r\ndrei\r\n" }, (run) =>
+    run("edit_file", { path: "a.txt", old_text: "eins\nzwei", new_text: "eins\n$& neu" }),
+  );
+  const event = await kit.request(0);
+  assert.equal(event.request.kind, "write");
+  assert.equal(event.request.path, join(kit.cwd, "a.txt"));
+  assert.equal(event.request.isNewFile, false);
+  assert.equal(event.request.diff, "  eins\r\n- zwei\r\n+ $& neu\r\n  drei\r\n  ");
+  assert.equal(await kit.read("a.txt"), "eins\r\nzwei\r\ndrei\r\n");
+
+  await kit.reply(event, { decision: "allow" });
+  await kit.running;
+  assert.equal(await kit.read("a.txt"), "eins\r\n$& neu\r\ndrei\r\n");
+});
+
+test("legt neue Dateien samt Ordner nur mit Erlaubnis an", async (t) => {
+  const kit = await inFolder(t, {}, (run) =>
+    Promise.all([
+      run("write_file", { path: "neu/a.txt", content: "Hallo\n" }),
+      run("write_file", { path: "../codlero-daneben.txt", content: "Hallo\n" }),
+    ]),
+  );
+  await kit.request(1);
+  const [inside, outside] = kit.of("approval").sort((a) => (a.request.reason ? 1 : -1));
+  assert.deepEqual([inside.request.isNewFile, inside.request.diff], [true, "Hallo\n"]);
+  assert.match(outside.request.reason, /außerhalb/);
+  await kit.reply(inside, { decision: "allow" });
+  await kit.reply(outside, { decision: "reject" });
+  await kit.running;
+  assert.equal(await kit.read("neu/a.txt"), "Hallo\n");
+  assert.match(kit.results[0][1].message, /Der Nutzer hat das abgelehnt/);
+  await assert.rejects(kit.read("../codlero-daneben.txt"));
+});
+
+test("schreibt nichts nach einem Abbruch oder wenn sich die Datei inzwischen geändert hat", async (t) => {
+  const edit = (run) => run("write_file", { path: "a.txt", content: "neu" });
+  const cancelled = await inFolder(t, { "a.txt": "alt" }, edit);
+  await cancelled.request(0);
+  await cancelled.host.handle({ type: "cancel", agent: "chat:lead" });
+  await cancelled.running;
+  assert.equal(await cancelled.read("a.txt"), "alt");
+
+  const changed = await inFolder(t, { "a.txt": "alt" }, edit);
+  const event = await changed.request(0);
+  await writeFile(join(changed.cwd, "a.txt"), "vom Nutzer");
+  await changed.reply(event, { decision: "allow" });
+  await changed.running;
+  assert.match(changed.results[0].message, /während der Nachfrage geändert/);
+  assert.equal(await changed.read("a.txt"), "vom Nutzer");
+});
+
+test("ändert dieselbe Datei nacheinander und erklärt unklare Stellen", async (t) => {
+  const kit = await inFolder(t, { "a.txt": "x\nx\ny\n", "bild.png": Buffer.from([0x89, 0x50, 0xff]) }, (run) =>
+    Promise.all([
+      run("edit_file", { path: "a.txt", old_text: "x", new_text: "z" }),
+      run("edit_file", { path: "a.txt", old_text: "fehlt", new_text: "z" }),
+      run("edit_file", { path: "gibtsnicht.txt", old_text: "x", new_text: "z" }),
+      run("edit_file", { path: "bild.png", old_text: "x", new_text: "z" }),
+      run("write_file", { path: "a.txt" }),
+      run("edit_file", { path: "a.txt", old_text: "x", new_text: "z", replace_all: true }),
+      run("edit_file", { path: "A.txt", old_text: "y", new_text: "ende" }),
+    ]),
+  );
+  const first = await kit.request(0);
+  assert.equal(kit.of("approval").length, 1);
+  await kit.reply(first, { decision: "allow" });
+  if (process.platform === "win32") {
+    await kit.reply(await kit.request(1), { decision: "allow" });
+    await kit.running;
+    assert.equal(await kit.read("a.txt"), "z\nz\nende\n");
+  } else {
+    await kit.running;
+  }
+  const messages = kit.results[0].slice(0, 5).map(({ message }) => message);
+  [/2 Mal/, /kommt in der Datei nicht vor/, /gibt es nicht/, /kein Text/, /content fehlt/].forEach((expected, index) =>
+    assert.match(messages[index], expected),
+  );
+});
+
+test("zeigt nur die geänderten Stellen mit etwas Umgebung", () => {
+  const lines = Array.from({ length: 30 }, (_, index) => `Zeile ${index}`);
+  const after = lines.with(2, "neu").toSpliced(20, 1);
+  assert.equal(
+    diffOf(lines.join("\n"), after.join("\n")),
+    [
+      "  Zeile 0",
+      "  Zeile 1",
+      "- Zeile 2",
+      "+ neu",
+      "  Zeile 3",
+      "  Zeile 4",
+      "  Zeile 5",
+      "...",
+      "  Zeile 17",
+      "  Zeile 18",
+      "  Zeile 19",
+      "- Zeile 20",
+      "  Zeile 21",
+      "  Zeile 22",
+      "  Zeile 23",
+    ].join("\n"),
+  );
+  // Zu groß für den genauen Vergleich, aber trotzdem vollständig.
+  const big = (name) => Array.from({ length: 2500 }, (_, index) => `${name} ${index}`).join("\n");
+  const diff = diffOf(big("alt"), big("neu")).split("\n");
+  assert.equal(diff.length, 5000);
+  assert.deepEqual([diff[0], diff[2500]], ["- alt 0", "+ neu 0"]);
 });

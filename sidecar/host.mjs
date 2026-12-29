@@ -1,5 +1,9 @@
 // @ts-check
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { describeError } from "./errors.mjs";
+import { createTerminalTools } from "./terminal-tool.mjs";
 
 /**
  * @typedef {{ id: string, params?: { id: string, value: string }[] }} Model
@@ -10,9 +14,249 @@ import { describeError } from "./errors.mjs";
  * }} SendCommand
  * @typedef {{ agent: any, cwd: string, config: string }} Session
  * @typedef {{ run: any, cancelled: boolean }} Turn
+ * @typedef {{ kind: "approved" } | { kind: "rejected", reason: string }} Decision
+ * @typedef {(request: Record<string, any>, signal?: AbortSignal) => Promise<Decision>} Approve
  */
 
-const READ_ONLY_TOOLS = ["read", "grep", "glob", "ls"];
+/** Eigene Werkzeuge wie das für das Terminal gehören zur Gruppe `mcp`. */
+const READ_ONLY_TOOLS = ["read", "grep", "glob", "ls", "mcp"];
+
+/**
+ * Das SDK (Stand 1.7.0) fragt vor Befehlen und vor dem Löschen, aber nicht, bevor es eine Datei im
+ * Projekt schreibt. Deshalb fehlt hier alles, was selbst schreibt: `edit`, `applyAgentDiff`,
+ * `generateImage` und `task`, dessen Unteragenten ihre eigenen Schreibwerkzeuge mitbringen.
+ * Geschrieben wird nur über `createEditTools`. Die Liste nennt, was erlaubt ist, damit nach einem
+ * Update des SDK kein neues Werkzeug ungefragt schreibt.
+ */
+const WORK_TOOLS = [
+  ...READ_ONLY_TOOLS,
+  "shell",
+  "delete",
+  "await",
+  "readLints",
+  "semSearch",
+  "webSearch",
+  "webFetch",
+  "updateTodos",
+  "readTodos",
+];
+
+/** Vorgänge, die sich dem Nutzer verständlich zeigen lassen. Alles andere wird abgelehnt. */
+const APPROVAL_KINDS = ["shell", "write", "delete", "read", "mcp"];
+const MAX_DIFF_LENGTH = 200000;
+const DIFF_CONTEXT = 3;
+/** Darüber wäre der genaue Vergleich zu langsam. */
+const MAX_DIFF_CELLS = 4_000_000;
+
+// --- Dateien ändern ---
+
+/**
+ * Vergleicht zwei Texte zeilenweise, im selben Format wie das SDK: "+ neu", "- alt", "  gleich"
+ * und "..." zwischen weit entfernten Stellen.
+ *
+ * @param {string} before
+ * @param {string} after
+ */
+export function diffOf(before, after) {
+  const a = before.split("\n");
+  const b = after.split("\n");
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+
+  // common[i][j]: Länge der längsten gemeinsamen Zeilenfolge ab Zeile i und j im geänderten Teil.
+  const rows = endA - start;
+  const columns = endB - start;
+  /** @type {Uint32Array[]} */
+  const common = [];
+  if (rows * columns <= MAX_DIFF_CELLS) {
+    for (let i = rows; i >= 0; i--) {
+      common[i] = new Uint32Array(columns + 1);
+      for (let j = columns - 1; i < rows && j >= 0; j--) {
+        const same = a[start + i] === b[start + j];
+        common[i][j] = same ? common[i + 1][j + 1] + 1 : Math.max(common[i + 1][j], common[i][j + 1]);
+      }
+    }
+  }
+
+  const lines = a.slice(0, start).map((line) => `  ${line}`);
+  let i = 0;
+  let j = 0;
+  while (i < rows || j < columns) {
+    if (common.length && i < rows && j < columns && a[start + i] === b[start + j]) {
+      lines.push(`  ${a[start + i]}`);
+      i++;
+      j++;
+    } else if (i < rows && (j === columns || !common.length || common[i + 1][j] >= common[i][j + 1])) {
+      lines.push(`- ${a[start + i++]}`);
+    } else {
+      lines.push(`+ ${b[start + j++]}`);
+    }
+  }
+  lines.push(...a.slice(endA).map((line) => `  ${line}`));
+
+  const near = new Set();
+  lines.forEach((line, index) => {
+    if (line.startsWith("  ")) return;
+    for (let k = index - DIFF_CONTEXT; k <= index + DIFF_CONTEXT; k++) near.add(k);
+  });
+  /** @type {string[]} */
+  const shown = [];
+  let previous = -1;
+  lines.forEach((line, index) => {
+    if (!near.has(index)) return;
+    if (shown.length && index > previous + 1) shown.push("...");
+    shown.push(line);
+    previous = index;
+  });
+  return shown.join("\n");
+}
+
+/**
+ * Der Inhalt einer Textdatei. `null` heißt, es gibt sie nicht.
+ * @param {string} path
+ */
+async function readText(path) {
+  let data;
+  try {
+    data = await readFile(path);
+  } catch (err) {
+    if (/** @type {any} */ (err).code === "ENOENT") return null;
+    throw err;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data);
+  } catch {
+    throw new Error("Die Datei ist kein Text in UTF-8 und lässt sich mit diesem Werkzeug nicht ändern.");
+  }
+}
+
+/**
+ * Behält Windows-Zeilenenden bei, denn der Agent schreibt meist nur \n.
+ * @param {string | null} before
+ * @param {string} text
+ */
+function withLineEndings(before, text) {
+  const windows = before?.includes("\r\n") && !/(?<!\r)\n/.test(before);
+  return windows ? text.replace(/\r?\n/g, "\r\n") : text;
+}
+
+/** @param {unknown} value @param {string} name */
+function textArgument(value, name) {
+  if (typeof value !== "string") throw new Error(`${name} fehlt oder ist kein Text.`);
+  return value;
+}
+
+/**
+ * Werkzeuge, mit denen der Agent Dateien anlegt und ändert. Sie schreiben erst, wenn `approve`
+ * zustimmt. Fehler gibt das SDK als Text an den Agenten weiter.
+ *
+ * @param {string} cwd
+ * @param {Approve} approve
+ */
+function createEditTools(cwd, approve) {
+  /** Änderungen an derselben Datei laufen nacheinander, sonst überholt eine die andere beim Warten. */
+  const queues = new Map();
+
+  /**
+   * @param {unknown} name
+   * @param {AbortSignal | undefined} signal
+   * @param {(before: string | null) => string} edit
+   */
+  function change(name, signal, edit) {
+    if (!textArgument(name, "path").trim()) throw new Error("path ist leer.");
+    const path = resolve(cwd, String(name));
+    const work = async () => {
+      const before = await readText(path);
+      const after = edit(before);
+      if (after === before) return "Die Datei hat schon diesen Inhalt.";
+
+      const isNewFile = before === null;
+      const way = relative(cwd, path);
+      const outside = /^\.\.([\\/]|$)/.test(way) || isAbsolute(way);
+      const request = {
+        kind: "write",
+        path,
+        isNewFile,
+        diff: isNewFile ? after : diffOf(before, after),
+        ...(outside ? { reason: "Die Datei liegt außerhalb des Projektordners." } : {}),
+      };
+      const decision = await approve(request, signal);
+      if (decision.kind !== "approved") throw new Error(decision.reason);
+
+      // Erlaubt ist nur, was der Nutzer gesehen hat.
+      if ((await readText(path)) !== before) {
+        throw new Error("Die Datei wurde während der Nachfrage geändert. Lies sie neu und versuche es noch einmal.");
+      }
+      signal?.throwIfAborted();
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, after);
+      return isNewFile ? `${path} wurde angelegt.` : `${path} wurde geändert.`;
+    };
+    // Windows unterscheidet in Pfaden keine Groß- und Kleinschreibung.
+    const key = path.toLowerCase();
+    const result = (queues.get(key) ?? Promise.resolve()).then(work);
+    queues.set(key, result.catch(() => {}));
+    return result;
+  }
+
+  const path = { type: "string", description: "Pfad der Datei, relativ zum Projektordner oder absolut" };
+  const annotations = { readOnlyHint: false, destructiveHint: true };
+  return {
+    edit_file: {
+      description:
+        "Ersetzt eine Textstelle in einer vorhandenen Datei. Benutze für alle Änderungen an Dateien edit_file und write_file statt Befehlen im Terminal. Der Nutzer sieht jede Änderung vorher und muss sie erlauben.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path,
+          old_text: {
+            type: "string",
+            description: "Die bisherige Stelle, Zeichen für Zeichen wie in der Datei und lang genug, um eindeutig zu sein",
+          },
+          new_text: { type: "string", description: "Was stattdessen dort stehen soll" },
+          replace_all: { type: "boolean", description: "Alle Vorkommen ersetzen statt genau eins" },
+        },
+        required: ["path", "old_text", "new_text"],
+      },
+      annotations,
+      /** @param {Record<string, unknown>} args @param {{ signal?: AbortSignal }} [context] */
+      execute: async (args, context) =>
+        change(args.path, context?.signal, (before) => {
+          if (before === null) throw new Error("Die Datei gibt es nicht. Lege sie mit write_file an.");
+          const oldText = withLineEndings(before, textArgument(args.old_text, "old_text"));
+          const newText = withLineEndings(before, textArgument(args.new_text, "new_text"));
+          if (!oldText) throw new Error("old_text ist leer.");
+          const parts = before.split(oldText);
+          if (parts.length === 1) throw new Error("old_text kommt in der Datei nicht vor. Lies sie noch einmal.");
+          if (parts.length > 2 && args.replace_all !== true) {
+            throw new Error(`old_text kommt ${parts.length - 1} Mal vor. Nimm mehr Text dazu oder setze replace_all.`);
+          }
+          return parts.join(newText);
+        }),
+    },
+    write_file: {
+      description:
+        "Legt eine Datei an oder ersetzt ihren ganzen Inhalt. Für kleine Änderungen an vorhandenen Dateien ist edit_file besser. Der Nutzer sieht den Inhalt vorher und muss ihn erlauben.",
+      inputSchema: {
+        type: "object",
+        properties: { path, content: { type: "string", description: "Der vollständige neue Inhalt" } },
+        required: ["path", "content"],
+      },
+      annotations,
+      /** @param {Record<string, unknown>} args @param {{ signal?: AbortSignal }} [context] */
+      execute: async (args, context) =>
+        change(args.path, context?.signal, (before) => withLineEndings(before, textArgument(args.content, "content"))),
+    },
+  };
+}
+
+// --- Sitzungen ---
 
 /**
  * Verwaltet Agenten-Sitzungen. Jeder Agent hat einen eindeutigen Namen (`agent`),
@@ -25,9 +269,105 @@ export function createHost({ sdk, emit }) {
   const sessions = new Map();
   /** @type {Map<string, Turn>} */
   const active = new Map();
+  /**
+   * Offene Anfragen an den Nutzer nach ihrer requestId.
+   * @type {Map<string, { agent: string, settle: (answer: unknown) => void, withdraw: () => void }>}
+   */
+  const pending = new Map();
+  /**
+   * Laufende Entscheidungen über Vorgänge des SDK.
+   * @type {Map<string, Promise<Decision>>}
+   */
+  const deciding = new Map();
+
+  /**
+   * Fragt den Nutzer und wartet beliebig lange auf seine Antwort. `undefined` heißt, die Anfrage
+   * wurde hinfällig, weil der Auftrag abgebrochen oder beendet wurde.
+   *
+   * @param {string} agent
+   * @param {{ type: string, [key: string]: unknown }} event
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<unknown>}
+   */
+  function ask(agent, event, signal) {
+    const turn = active.get(agent);
+    if (!turn || turn.cancelled || signal?.aborted) return Promise.resolve(undefined);
+    const requestId = randomUUID();
+    return new Promise((done) => {
+      /** @param {unknown} answer */
+      const settle = (answer) => {
+        pending.delete(requestId);
+        signal?.removeEventListener("abort", withdraw);
+        done(answer);
+      };
+      const withdraw = () => {
+        settle(undefined);
+        emit({ type: "withdrawn", agent, requestId });
+      };
+      pending.set(requestId, { agent, settle, withdraw });
+      signal?.addEventListener("abort", withdraw, { once: true });
+      emit({ ...event, agent, requestId });
+    });
+  }
+
+  /** @param {string} agent */
+  function withdrawAll(agent) {
+    for (const request of [...pending.values()]) if (request.agent === agent) request.withdraw();
+  }
+
+  /** @param {{ agent: string, requestId: string, answer: unknown }} command */
+  function answer({ agent, requestId, answer }) {
+    const request = pending.get(requestId);
+    if (request?.agent === agent) request.settle(answer ?? null);
+  }
+
+  /**
+   * @param {string} agent
+   * @param {Record<string, any>} request
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<Decision>}
+   */
+  async function decide(agent, request, signal) {
+    const instead =
+      "Führe den Schritt nicht aus und versuche es auch nicht auf einem anderen Weg. Mach mit dem weiter, was ohne ihn geht, oder beende den Auftrag und erkläre, was offen ist.";
+    if (!APPROVAL_KINDS.includes(request?.kind)) {
+      return { kind: "rejected", reason: `Für diesen Vorgang kann codlero den Nutzer nicht fragen. ${instead}` };
+    }
+    const tooLong = typeof request.diff === "string" && request.diff.length > MAX_DIFF_LENGTH;
+    const shown = tooLong ? { ...request, diff: request.diff.slice(0, MAX_DIFF_LENGTH), truncated: true } : request;
+    const answer = /** @type {any} */ (await ask(agent, { type: "approval", request: shown }, signal));
+
+    if (answer === undefined) {
+      return { kind: "rejected", reason: "Der Auftrag wurde beendet, bevor der Nutzer zugestimmt hat." };
+    }
+    if (answer?.decision === "allow") return { kind: "approved" };
+    const why = typeof answer?.reason === "string" ? answer.reason.trim() : "";
+    return { kind: "rejected", reason: `Der Nutzer hat das abgelehnt.${why ? ` Grund: ${why}` : ""} ${instead}` };
+  }
+
+  /**
+   * Holt die Erlaubnis für einen Vorgang. Während des Wartens hält das SDK die Verbindung selbst
+   * offen. Reißt sie trotzdem ab, stellt es denselben Vorgang noch einmal, der Nutzer soll ihn aber
+   * nur einmal sehen.
+   *
+   * @param {string} agent
+   * @param {Record<string, any>} request
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<Decision>}
+   */
+  function approve(agent, request, signal) {
+    if (!request?.toolCallId) return decide(agent, request, signal);
+    const id = JSON.stringify([agent, request]);
+    const known = deciding.get(id);
+    if (known) return known;
+    const decision = decide(agent, request, signal).finally(() => deciding.delete(id));
+    deciding.set(id, decision);
+    return decision;
+  }
 
   /** @param {string} key */
   async function closeSession(key) {
+    withdrawAll(key);
     const session = sessions.get(key);
     if (!session) return;
     sessions.delete(key);
@@ -48,11 +388,22 @@ export function createHost({ sdk, emit }) {
     const previousId = existing?.cwd === cwd ? existing.agent.agentId : resumeId;
     await closeSession(key);
 
+    const terminalTools = createTerminalTools(async (lines, signal) => {
+      const answer = /** @type {any} */ (await ask(key, { type: "terminal", lines }, signal));
+      return { text: typeof answer?.text === "string" ? answer.text : null };
+    });
+    const editTools = createEditTools(cwd, (request, signal) => approve(key, request, signal));
     const options = {
       apiKey,
       model,
-      local: { cwd, autoReview: true },
-      ...(readOnly ? { tools: READ_ONLY_TOOLS } : {}),
+      tools: readOnly ? READ_ONLY_TOOLS : WORK_TOOLS,
+      local: {
+        cwd,
+        // autoReview darf hier nicht stehen, sonst entscheidet das SDK selbst, statt zu fragen.
+        /** @param {Record<string, any>} request @param {{ signal?: AbortSignal }} [context] */
+        onToolApproval: (request, context) => approve(key, request, context?.signal),
+        customTools: readOnly ? terminalTools : { ...terminalTools, ...editTools },
+      },
     };
     let agent;
     if (previousId) {
@@ -144,6 +495,7 @@ export function createHost({ sdk, emit }) {
     emit({ type: "started", agent: key });
 
     const outcome = await runTurn(command, turn);
+    withdrawAll(key);
     if (command.once) {
       // Erst schließen, dann melden: Danach wird der Arbeitsordner des Agenten gelöscht.
       await closeSession(key).catch((err) => console.error("Schließen fehlgeschlagen:", err));
@@ -157,6 +509,8 @@ export function createHost({ sdk, emit }) {
     const turn = active.get(key);
     if (!turn) return;
     turn.cancelled = true;
+    // Zuerst, denn das Abbrechen wartet vielleicht auf einen Vorgang, der selbst auf den Nutzer wartet.
+    withdrawAll(key);
     if (turn.run) await turn.run.cancel();
   }
 
@@ -178,6 +532,8 @@ export function createHost({ sdk, emit }) {
         return send(command);
       case "cancel":
         return cancel(command.agent);
+      case "answer":
+        return answer(command);
       case "close":
         return close(command.prefix);
       default:
