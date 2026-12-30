@@ -1138,6 +1138,8 @@ code {
 #files-panel {
   width: var(--size, min(55vw, 760px));
   min-width: 300px;
+  border-left: 0;
+  border-right: 1px solid var(--border);
 }
 
 #git-panel {
@@ -1317,7 +1319,7 @@ code {
 @media (max-width: 1180px) {
   #files-panel {
     position: fixed;
-    inset: var(--topbar-height) 0 0 auto;
+    inset: var(--topbar-height) auto 0 var(--rail);
     z-index: 20;
     width: var(--size, max(55vw, min(640px, 100vw - 32px)));
     max-width: calc(100vw - 32px);

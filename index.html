@@ -17,12 +17,6 @@
       <button id="ide-search-button" class="quiet" aria-controls="ide-search" aria-label="Projektsuche" title="Projektsuche (Strg+Umschalt+F)" hidden>
         <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="6.5" r="5"/><path d="m10 10 4 4"/></svg>
       </button>
-      <button id="ide-focus-editor" class="quiet" aria-controls="ide-editor" hidden>
-        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 4-4 4 4 4m6-8 4 4-4 4M9 2 7 14"/></svg>
-      </button>
-      <button id="ide-focus-chats" class="quiet" aria-controls="panes">
-        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h12v10H7l-4 3v-3H2zM5 6h6M5 9h3"/></svg>
-      </button>
     </nav>
     <aside id="sidebar" aria-label="Seitenleiste">
       <strong class="brand">codlero</strong>
@@ -55,8 +49,23 @@
       </div>
     </aside>
 
+    <section id="files-panel" aria-label="Dateien" hidden></section>
     <div class="workspace">
       <header class="topbar">
+        <div class="ide-tools" role="group" aria-label="Ansicht">
+          <button id="ide-focus-editor" type="button" class="quiet" aria-controls="ide-editor" hidden>
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="1" y="2" width="14" height="12" rx="2"/>
+              <rect x="3" y="4" width="3.5" height="8" rx=".7" fill="currentColor" stroke="none"/>
+            </svg>
+          </button>
+          <button id="ide-focus-chats" type="button" class="quiet" aria-controls="ide-chats" hidden>
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="1" y="2" width="14" height="12" rx="2"/>
+              <rect x="9.5" y="4" width="3.5" height="8" rx=".7" fill="currentColor" stroke="none"/>
+            </svg>
+          </button>
+        </div>
         <button
           id="sidebar-button"
           type="button"
@@ -179,7 +188,6 @@
       </footer>
     </div>
 
-    <section id="files-panel" aria-label="Dateien" hidden></section>
     <aside id="ide-search" aria-label="Projektsuche" hidden></aside>
     <section id="git-panel" aria-label="Git" hidden></section>
 

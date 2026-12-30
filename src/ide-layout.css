@@ -35,10 +35,22 @@ body {
   color: var(--blue);
   box-shadow: inset 2px 0 var(--blue);
 }
-#ide-focus-editor { margin-top: auto; }
-#ide-focus-editor[hidden] + button { margin-top: auto; }
+.workspace .topbar { overflow-x: auto; scrollbar-width: thin; }
+.ide-tools {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  gap: 2px;
+  padding-right: 4px;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+.ide-tools:has(> button[hidden]) { display: none; }
+.ide-tools button { width: var(--control); padding: 0; }
+.ide-tools .icon { width: 18px; height: 18px; }
 
-body .workspace { min-width: 0; }
+body .workspace { min-width: 0; container: workspace / inline-size; }
 #ide-stage {
   display: flex;
   flex: 1 1 auto;
@@ -101,24 +113,33 @@ body #terminal-panel { max-height: 60vh; }
 #ide-status .spacer { flex: 1; }
 body #git-panel { max-width: 36vw; }
 body #files-panel { max-width: 42vw; }
-body:has(#ide-editor:not([hidden])) #files-panel { width: var(--size, 310px); }
-@container (width < 620px) {
-  #ide-stage #ide-editor:not([hidden]) + #ide-chats {
-    width: 100%;
-    border: 0;
+@media (width > 1180px) {
+  /* Der Explorer kann bis zur verbleibenden Breite neben der geteilten Ansicht wachsen. */
+  #files-panel:not([hidden]) + .workspace {
+    min-width: min(620px, calc(100vw - var(--rail) - 360px - 300px));
   }
-  #ide-stage #ide-editor:has(+ #ide-chats:not([hidden])) { display: none; }
+}
+body:has(#ide-editor:not([hidden])) #files-panel { width: var(--size, 310px); }
+@container workspace (width < 620px) {
+  #ide-stage { flex-direction: column; }
+  #ide-stage #ide-editor:not([hidden]) + #ide-chats {
+    flex: 1;
+    width: 100%;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
   #ide-chats > .resizer { display: none; }
 }
 @media (max-width: 1180px) {
   body :is(#files-panel, #git-panel, #ide-search) {
     position: fixed;
-    inset: var(--topbar-height) 0 0 auto;
+    inset-block: var(--topbar-height) 0;
     z-index: 20;
     max-width: calc(100vw - var(--rail));
     min-width: min(250px, 100vw - var(--rail));
     box-shadow: var(--shadow-overlay);
   }
+  body :is(#git-panel, #ide-search) { inset-inline: auto 0; }
 }
 @media (max-width: 760px) {
   body #sidebar {
@@ -129,7 +150,6 @@ body:has(#ide-editor:not([hidden])) #files-panel { width: var(--size, 310px); }
     box-shadow: var(--shadow-overlay);
   }
   #sidebar .brand { display: none; }
-  .workspace .topbar { overflow-x: auto; scrollbar-width: thin; }
   #ide-status { gap: 5px; padding-inline: 4px; }
 }
 @media (max-width: 440px), (max-height: 340px) {

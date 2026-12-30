@@ -26,6 +26,24 @@
 }
 .ed-tabs { grid-area: tabs; }
 .ed-bar { grid-area: bar; gap: .15rem; padding: .2rem; }
+.ed-frame .ed-bar button.ed-play {
+  position: sticky;
+  right: 0;
+  flex: none;
+  margin-left: auto;
+  width: 2.2rem;
+  display: grid;
+  place-items: center;
+  background: #147344;
+  color: white;
+  border-radius: .4rem;
+}
+.ed-frame .ed-bar button.ed-play:hover { background: #095632; }
+.ed-frame .ed-bar button.ed-play[aria-disabled="true"] {
+  background: var(--surface);
+  color: var(--muted);
+  cursor: not-allowed;
+}
 .ed-tab {
   flex: none;
   align-self: stretch;

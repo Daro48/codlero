@@ -10,11 +10,13 @@ import { type Match, countLabel, findMatches, matchAt, nearestMatch, stepMatch }
 import { countLines, lastLines, previewText, withoutLastBreak } from "./terminal-text.ts";
 import { zoomKey } from "./zoom-steps.ts";
 import { button, make } from "./view.ts";
+import { consumeRun, type TerminalRun } from "./terminal-run.ts";
 
 type Notice = { text: string; error?: boolean; restart?: boolean };
 
 /** Eine Shell mit ihrer Anzeige. Sie läuft weiter, auch wenn gerade eine andere oder ein anderes Projekt offen ist. */
 type Session = {
+  run?: TerminalRun;
   id: string;
   path: string;
   /** Steht im Reiter und ist im Projekt eindeutig. */
@@ -296,14 +298,24 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   }
 
   /** Wechselt zu einem Projekt und zeigt dort die zuletzt benutzte Shell. */
-  function select(path: string) {
+  function select(path: string, run?: TerminalRun) {
     shownPath = path;
     title.hidden = empty.hidden = Boolean(path);
     project.textContent = folderName(path);
     project.title = path;
     searchButton.disabled = restartButton.disabled = addButton.disabled = !path;
-    show(path ? (find(path) ?? start(path)) : undefined);
+    show(run ? start(path, freeNumber(path), run) : path ? (find(path) ?? start(path)) : undefined);
   }
+
+  window.addEventListener("codlero:run-file", event => {
+    const path = context.projectPath();
+    const run = consumeRun(event, path);
+    if (!run) return;
+    root.hidden = false;
+    closeSearch();
+    select(path, run);
+    shown?.term.focus();
+  });
 
   // --- Suche ---
 
@@ -434,7 +446,7 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     return number;
   }
 
-  function start(path: string, number = freeNumber(path)): Session {
+  function start(path: string, number = freeNumber(path), run?: TerminalRun): Session {
     const term = new Terminal({
       cursorBlink: true,
       fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace',
@@ -466,6 +478,7 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     tabs.insertBefore(tab.root, next?.tab.root ?? null);
 
     const session: Session = {
+      run,
       id: crypto.randomUUID(),
       path,
       number,
@@ -521,12 +534,14 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     output.onmessage = (message) => {
       if (session.state === "ended") return;
       if (message instanceof ArrayBuffer) term.write(new Uint8Array(message));
-      else end(session, { text: `Die Shell wurde beendet${message.code ? ` (Code ${message.code})` : ""}.` });
+      else end(session, { text: `${session.run?.path ?? "Die Shell"} wurde beendet${message.code ? ` (Code ${message.code})` : ""}.` });
     };
     try {
       await ready;
+      if (!sessions.has(session)) return;
+      if (session.run && path !== context.projectPath()) throw new Error("Projekt gewechselt. Start abgebrochen.");
       session.size = sizeOf(term);
-      await invoke("terminal_open", { id, projectPath: path, cols: term.cols, rows: term.rows, output });
+      await invoke("terminal_open", { id, projectPath: path, cols: term.cols, rows: term.rows, output, run: session.run });
     } catch (err) {
       if (session.state !== "ended") end(session, { text: String(err), error: true });
       return;
@@ -710,7 +725,7 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
       return;
     }
     refresh();
-    if (shown?.state === "ended") restart();
+    if (shown?.state === "ended" && !shown.run) restart();
     else shown?.term.focus();
   }
 

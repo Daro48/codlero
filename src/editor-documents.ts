@@ -40,6 +40,9 @@ export class DocumentBuffer {
   }
 
   get dirty() { return this.text !== this.baseline; }
+  get savedRevision() {
+    return this.dirty || this.busy || this.conflict || this.issue ? undefined : this.revision;
+  }
 
   edit(text:string) {
     this.text = text;

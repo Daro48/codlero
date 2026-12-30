@@ -4,6 +4,7 @@ import type { EditorDocumentKey, EditorEngine } from "./editor-engine";
 import { DocumentBuffer, readable, type FileData, type StorageIO } from "./editor-documents";
 import { ProjectState, projectCache, type Direction } from "./editor-state";
 import { movedPath, validPath } from "./editor-tabs";
+import { languageFor, prepareRun } from "./editor-run";
 import { Pane, splitter } from "./editor-split";
 
 type Model = import("monaco-editor").editor.ITextModel;
@@ -57,6 +58,10 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
   const tabs = element("div","tabs");
   tabs.setAttribute("aria-label","Geöffnete Dateien");
   const bar = element("div","bar");
+  let running = false, projectVersion = 0;
+  const play = button("Datei ausführen",runFile,"");
+  play.className = "ed-play";
+  play.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4a1 1 0 0 1 1.53-.85l13 8a1 1 0 0 1 0 1.7l-13 8A1 1 0 0 1 6 20Z"/></svg>';
   const crumbs = element("div","crumbs");
   const info = element("div","info");
   const warning = element("div","warning");
@@ -73,10 +78,37 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
     button("Vertikal teilen",()=>split("vertical"),"◫"),
     button("Horizontal teilen",()=>split("horizontal"),"⬒"),
     button("Eine Ansicht",()=>split("single"),"□"));
+  bar.append(play);
   frame.append(tabs,bar,crumbs,warning,grid,info);
   root.append(frame);
 
   function active() { return current.state.selected[current.state.active]; }
+  function updatePlay() {
+    const path = active(), doc = current.docs.get(path)?.buffer;
+    const reason = running ? "Start wird vorbereitet" : !path ? "Keine Datei geöffnet"
+      : !languageFor(path) ? "Nur .py, .js, .mjs und .cjs werden unterstützt"
+      : !doc ? "Datei nicht verfügbar" : doc.conflict ? doc.issue : "";
+    play.title = reason || "Datei ausführen";
+    play.setAttribute("aria-disabled",String(!!reason));
+    play.setAttribute("aria-label",reason ? "Datei ausführen – " + reason : play.title);
+  }
+  async function runFile() {
+    const p = current, path = active(), doc = p.docs.get(path)?.buffer, version = projectVersion;
+    if (!doc || running || play.getAttribute("aria-disabled") === "true") return;
+    const valid = () => !disposed && version === projectVersion && p === current &&
+      p.projectPath === context.projectPath() && active() === path && p.docs.get(path)?.buffer === doc;
+    running = true;
+    updatePlay();
+    try {
+      const event = await prepareRun(p.projectPath,doc,valid);
+      if (valid()) {
+        render();
+        if (event && valid() && doc.savedRevision) window.dispatchEvent(event);
+      }
+    } finally {
+      window.setTimeout(() => { running = false; if (!disposed) updatePlay(); },500);
+    }
+  }
   function capture() {
     panes.forEach((pane,i) => {
       const path = current.state.selected[i];
@@ -108,6 +140,7 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
     layout();
   }
   function status() {
+    updatePlay();
     const path = active(), entry = current.docs.get(path);
     const pane = panes[current.state.active];
     if (!entry || pane.model !== entry.model) {
@@ -482,6 +515,7 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
     if (disposed) return;
     const projectPath = context.projectPath();
     if (initialized && current.projectPath === projectPath) { layout(); return; }
+    projectVersion++;
     if (initialized) {
       persist(current);
       target = undefined;

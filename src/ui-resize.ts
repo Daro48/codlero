@@ -16,6 +16,8 @@ const KEYS: Record<Edge, { grow: string; shrink: string }> = {
  */
 export function createResizer(target: HTMLElement, { edge, name, label }: { edge: Edge; name: string; label: string }) {
   const storage = SIZE_STORAGE + name;
+  // Der Explorer sitzt links, sein Griff zeigt zur Arbeitsfläche.
+  if (target.id === "files-panel") edge = "right";
   const vertical = edge === "top";
   const handle = document.createElement("div");
   handle.className = `resizer resizer-${edge}`;

@@ -47,17 +47,17 @@ impl Terminals {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn open(
+    fn open(
         &self,
         id: String,
-        dir: &Path,
+        command: CommandBuilder,
         size: PtySize,
         sink: impl Fn(Output) + Send + 'static,
     ) -> Result<(), String> {
         let pair = native_pty_system().openpty(size).map_err(failed)?;
         let mut reader = pair.master.try_clone_reader().map_err(failed)?;
         let mut writer = pair.master.take_writer().map_err(failed)?;
-        let mut child = pair.slave.spawn_command(shell(dir)).map_err(failed)?;
+        let mut child = pair.slave.spawn_command(command).map_err(failed)?;
         // Sonst bleibt das Pseudoterminal offen, und das Lesen endet nie.
         drop(pair.slave);
 
@@ -158,6 +158,67 @@ fn size(cols: u16, rows: u16) -> PtySize {
 
 // --- Kommandos ---
 
+#[derive(serde::Deserialize)]
+pub struct RunFile {
+    path: String,
+    revision: String,
+}
+
+fn candidates(python: bool, windows: bool) -> &'static [&'static str] {
+    match (python, windows) {
+        (false, _) => &["node"],
+        (true, true) => &["python", "py", "python3"],
+        (true, false) => &["python3", "python"],
+    }
+}
+
+fn interpreter(python: bool) -> Result<CommandBuilder, String> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for &name in candidates(python, cfg!(windows)) {
+        for dir in std::env::split_paths(&path).filter(|p| p.is_absolute()) {
+            let exe = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            if !exe.is_file() { continue; }
+            let mut command = CommandBuilder::new(&exe);
+            if !python { return Ok(command); }
+            let mut probe = std::process::Command::new(&exe);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                probe.creation_flags(0x08000000);
+                if exe.metadata().is_ok_and(|m| m.len() == 0) { continue; }
+            }
+            if name == "py" {
+                probe.arg("-3");
+                command.arg("-3");
+            }
+            if probe.arg("--version").output().is_ok_and(|out|
+                out.status.success() && (out.stdout.starts_with(b"Python 3.") || out.stderr.starts_with(b"Python 3."))) {
+                return Ok(command);
+            }
+        }
+    }
+    Err(if python { "Python 3 fehlt. Bitte python oder py -3 im PATH bereitstellen." }
+        else { "Node.js fehlt. Bitte node im PATH bereitstellen." }.into())
+}
+
+fn run_command(dir: &Path, run: RunFile) -> Result<CommandBuilder, String> {
+    let file = crate::files::resolve(dir, &run.path)?;
+    let extension = |p: &Path| p.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let ext = extension(Path::new(&run.path));
+    if !file.is_file() || extension(&file) != ext || !matches!(ext.as_str(), "py" | "js" | "mjs" | "cjs") {
+        return Err("Nur Python- und JavaScript-Dateien können ausgeführt werden.".into());
+    }
+    let mut command = interpreter(ext == "py")?;
+    if crate::files::read(dir, &run.path)?.revision.as_ref() != Some(&run.revision) {
+        return Err("Die Datei wurde geändert. Bitte erneut laden.".into());
+    }
+    command.cwd(dir);
+    // Node cannot load Windows verbatim paths returned by canonicalize().
+    // A leading ./ also keeps names starting with '-' out of option parsing.
+    command.arg(format!("./{}", run.path));
+    Ok(command)
+}
+
 #[tauri::command]
 pub async fn terminal_open(
     app: AppHandle,
@@ -167,9 +228,14 @@ pub async fn terminal_open(
     cols: u16,
     rows: u16,
     output: Channel<InvokeResponseBody>,
+    run: Option<RunFile>,
 ) -> Result<(), String> {
     let dir = crate::project_dir(&app, &project_path)?;
-    terminals.open(id, &dir, size(cols, rows), move |message| {
+    let command = match run {
+        Some(file) => run_command(&dir, file)?,
+        None => shell(&dir),
+    };
+    terminals.open(id, command, size(cols, rows), move |message| {
         // Nach einem Neuladen hört niemand mehr zu, die Shell wird dann ohnehin beendet.
         let _ = output.send(match message {
             Output::Data(data) => InvokeResponseBody::Raw(data),
@@ -218,10 +284,14 @@ mod tests {
 
     impl Screen {
         fn open(dir: &Path) -> Self {
+            Self::launch(shell(dir))
+        }
+
+        fn launch(command: CommandBuilder) -> Self {
             let (tx, output) = channel();
             let terminals = Terminals::default();
             terminals
-                .open("t".into(), dir, size(120, 30), move |message| {
+                .open("t".into(), command, size(120, 30), move |message| {
                     let _ = tx.send(message);
                 })
                 .unwrap();
@@ -264,6 +334,63 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("codlero-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn interpreter_selection() {
+        assert_eq!(candidates(true, true), ["python", "py", "python3"]);
+        assert_eq!(candidates(true, false), ["python3", "python"]);
+        assert_eq!(candidates(false, true), ["node"]);
+    }
+
+    #[test]
+    fn run_ctrl_c() {
+        if interpreter(true).is_err() { return; }
+        let dir = temp("run-interrupt");
+        let source = "import time\nprint('READY', flush=True)\ntime.sleep(12)";
+        std::fs::write(dir.join("wait.py"), source).unwrap();
+        let mut screen = Screen::launch(run_command(&dir, RunFile {
+            path: "wait.py".into(),
+            revision: crate::files::revision(source.as_bytes()),
+        }).unwrap());
+        assert!(screen.read_until(|s| s.contains("READY")).is_none());
+        screen.write("\x03");
+        assert_ne!(screen.wait_for_exit(), Some(0));
+    }
+
+    #[test]
+    fn run_rejects_missing_changed_and_unsupported_files() {
+        let dir = temp("run-invalid");
+        for path in ["missing.py", "../outside.js", "changed.py", "wrong.cmd"] {
+            if matches!(path, "changed.py" | "wrong.cmd") {
+                std::fs::write(dir.join(path), "changed").unwrap();
+            }
+            assert!(run_command(&dir, RunFile { path: path.into(), revision: "old".into() }).is_err());
+        }
+    }
+
+    #[test]
+    fn run_files_interactive() {
+        let dir = temp("run");
+        std::fs::create_dir_all(dir.join("ä & ' $")).unwrap();
+        for (ext, source) in [
+            ("py", "print('READY'); print('answer=' + input())"),
+            ("cjs", "console.log('READY'); process.stdin.once('data', x => { console.log('answer='+x); process.exit(0) })"),
+        ] {
+            if interpreter(ext == "py").is_err() {
+                eprintln!("Kein Interpreter für {ext}, übersprungen");
+                continue;
+            }
+            let path = format!("ä & ' $/-a ; % !.{ext}");
+            std::fs::write(dir.join(&path), source).unwrap();
+            let revision = crate::files::revision(source.as_bytes());
+            let mut screen = Screen::launch(run_command(&dir, RunFile { path, revision }).unwrap());
+            assert!(screen.read_until(|s| s.contains("READY")).is_none(), "{ext}: {}", screen.text());
+            screen.write("42\r");
+            assert_eq!(screen.wait_for_exit(), Some(0));
+            assert!(screen.text().contains("answer=42"), "{}", screen.text());
+            eprintln!("{ext}: Eingabe und Ausgabe erfolgreich");
+        }
     }
 
     /// Rechnet in der Shell, damit das Echo der Eingabe nicht als Ergebnis durchgeht.

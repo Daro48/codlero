@@ -24,7 +24,7 @@ export function setupIdeLayout(signal: AbortSignal, hasEditor: boolean,
   const searchRoot = byId("ide-search");
   const editorButton = byId("ide-focus-editor");
   const chatsButton = byId("ide-focus-chats");
-  editorButton.hidden = !hasEditor;
+  editorButton.hidden = chatsButton.hidden = !hasEditor;
   searchButton.hidden = !search;
   problemsButton.hidden = !hasProblems;
   byId("ide-status").hidden = !hasEditor && !hasProblems;
@@ -53,17 +53,18 @@ export function setupIdeLayout(signal: AbortSignal, hasEditor: boolean,
     mode = next;
     if (mode) document.body.dataset.focus = mode;
     else delete document.body.dataset.focus;
+    if (mode !== "editor") chats.hidden = false;
     editor.hidden = !hasEditor || mode === "chats";
-    chats.hidden = mode === "editor";
-    for (const [button, value, label] of [[editorButton, "editor", "Editor"], [chatsButton, "chats", "Chats"]] as const) {
-      button.setAttribute("aria-pressed", String(mode === value));
-      button.title = mode === value ? "Fokus beenden" : label + " fokussieren";
+    if (mode === "editor") chats.hidden = true;
+    for (const [button, panel, label] of [[editorButton, editor, "Editor"], [chatsButton, chats, "Chats"]] as const) {
+      button.setAttribute("aria-pressed", String(panel.hidden));
+      button.title = label + (panel.hidden ? " einblenden" : " ausblenden");
       button.setAttribute("aria-label", button.title);
     }
   }
   focus("");
-  editorButton.addEventListener("click", () => focus(mode === "editor" ? "" : "editor"), { signal });
-  chatsButton.addEventListener("click", () => focus(mode === "chats" ? "" : "chats"), { signal });
+  editorButton.addEventListener("click", () => focus(editor.hidden ? "" : "chats"), { signal });
+  chatsButton.addEventListener("click", () => focus(chats.hidden ? "" : "editor"), { signal });
 
   function showSearch(visible: boolean, replace = false) {
     searchRoot.hidden = !visible;
