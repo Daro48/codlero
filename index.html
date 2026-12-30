@@ -13,6 +13,17 @@
   </head>
 
   <body>
+    <nav id="ide-activity" aria-label="Arbeitsbereiche">
+      <button id="ide-search-button" class="quiet" aria-controls="ide-search" aria-label="Projektsuche" title="Projektsuche (Strg+Umschalt+F)" hidden>
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="6.5" r="5"/><path d="m10 10 4 4"/></svg>
+      </button>
+      <button id="ide-focus-editor" class="quiet" aria-controls="ide-editor" hidden>
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 4-4 4 4 4m6-8 4 4-4 4M9 2 7 14"/></svg>
+      </button>
+      <button id="ide-focus-chats" class="quiet" aria-controls="panes">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h12v10H7l-4 3v-3H2zM5 6h6M5 9h3"/></svg>
+      </button>
+    </nav>
     <aside id="sidebar" aria-label="Seitenleiste">
       <strong class="brand">codlero</strong>
       <div class="new-chat">
@@ -152,12 +163,24 @@
         <p id="key-status" class="hint" role="status"></p>
       </form>
 
-      <main id="panes"></main>
+      <div id="ide-stage">
+        <section id="ide-editor" aria-label="Editor" hidden></section>
+        <div id="ide-chats"><main id="panes"></main></div>
+      </div>
 
       <section id="terminal-panel" aria-label="Terminal" hidden></section>
+      <div id="ide-bottom" hidden><section id="ide-problems" aria-label="Probleme"></section></div>
+      <footer id="ide-status" aria-label="Editorstatus" hidden>
+        <button id="ide-problems-button" class="quiet" aria-controls="ide-problems" hidden>Probleme</button>
+        <span id="ide-errors"></span>
+        <span class="spacer"></span>
+        <span id="ide-language"></span>
+        <span id="ide-position"></span>
+      </footer>
     </div>
 
     <section id="files-panel" aria-label="Dateien" hidden></section>
+    <aside id="ide-search" aria-label="Projektsuche" hidden></aside>
     <section id="git-panel" aria-label="Git" hidden></section>
 
     <!-- Ein Chatbereich. Davon stehen bis zu vier nebeneinander, deshalb hier nur Klassen und keine IDs. -->

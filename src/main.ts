@@ -31,7 +31,7 @@ import {
 import type { AgentEvent, Chat, ChatSummary, Entry, ImageRef, Model, Outcome, PlanEntry } from "./types.ts";
 import { createApprovals } from "./approvals.ts";
 import { createChatList } from "./chat-list.ts";
-import { createFilesPanel } from "./files.ts";
+import { integrateIde } from "./ide-integration.ts";
 import { createGitPanel } from "./git-panel.ts";
 import { blockStrayDrops, forgetImages, imageGallery, putBackImages, saveImages } from "./images.ts";
 import { listenForProjects } from "./open-project.ts";
@@ -294,7 +294,10 @@ const gitPanel = createGitPanel(gitRoot, {
   projectBusy: () => runs.has(active.chat.id) || projectIsBusy(active.chat),
 });
 const terminalPanel = createTerminalPanel(terminalRoot, { projectPath: () => active.chat.projectPath });
-const filesPanel = createFilesPanel(filesRoot, { projectPath: () => active.chat.projectPath });
+const ide = integrateIde({ projectPath: () => active.chat.projectPath }, () => {
+  if (!gitRoot.hidden) gitPanel.toggle();
+}, () => terminalPanel.toggle());
+const filesPanel = ide.files;
 
 /** Dateien und Git teilen sich den Platz rechts, deshalb ist immer nur eins davon offen. */
 function toggleFiles() {
@@ -345,6 +348,7 @@ function renderActive() {
   const { chat } = active;
   const busy = runs.has(chat.id);
   terminalPanel.refresh();
+  ide.refresh();
   projectButton.disabled = busy;
   projectLabel.textContent = chat.projectName || "Projektordner wählen";
   const projectTip = busy ? "Solange Agenten arbeiten, lässt sich der Ordner nicht wechseln." : "Anderen Ordner wählen";
@@ -498,6 +502,7 @@ function closePane(pane: Pane) {
 // --- Chats ---
 
 function startNewChat() {
+  ide.revealChats();
   showChat(newChat(active.chat));
   active.message.focus();
 }
@@ -542,8 +547,19 @@ async function renameChat(id: string, title: string) {
   }
 }
 
+async function loadPaneChat(id: string) {
+  const chat = await loadChat(id);
+  // Das Backend registriert den Ordner vor dem ersten Zugriff der IDE.
+  // Auch bei verschobenem Ordner bleibt der Verlauf lesbar.
+  if (chat.projectPath) {
+    await invoke("inspect_project", { path: chat.projectPath }).catch(console.warn);
+  }
+  return chat;
+}
+
 /** Zeigt einen Chat im aktiven Bereich oder daneben. Ist er schon zu sehen, wird sein Bereich aktiv. */
 async function openChat(id: string, beside = false) {
+  ide.revealChats();
   const request = ++opening;
   const pane = active;
   const visible = paneOf(id);
@@ -554,7 +570,7 @@ async function openChat(id: string, beside = false) {
   }
   if (beside && panes.length >= MAX_PANES) return;
   try {
-    const chat = await loadChat(id);
+    const chat = await loadPaneChat(id);
     // Während des Ladens kann ein anderer Chat gewählt oder der Bereich geschlossen worden sein.
     if (request !== opening || !panes.includes(pane) || !chats.has(id)) return;
     if (beside) addPane(chat);
@@ -1006,7 +1022,7 @@ async function openProject(path: string, pane = active): Promise<boolean> {
 
 setupSendKeys(
   () => active,
-  () => canSend(active),
+  () => document.body.dataset.focus !== "editor" && canSend(active),
 );
 blockStrayDrops();
 projectButton.addEventListener("click", () => void chooseProject(active));
@@ -1014,6 +1030,7 @@ newChatButton.title += " (Strg+N)";
 newChatButton.setAttribute("aria-keyshortcuts", "Control+N");
 newChatButton.addEventListener("click", startNewChat);
 splitButton.addEventListener("click", () => {
+  ide.revealChats();
   addPane(newChat(active.chat));
   active.message.focus();
 });
@@ -1036,7 +1053,8 @@ window.addEventListener("focus", () => {
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
   // Im Terminal gehört Escape dem laufenden Programm.
-  if (terminalRoot.contains(event.target as Node)) return;
+  if (terminalRoot.contains(event.target as Node) ||
+      (event.target instanceof Element && event.target.closest("#ide-editor, #ide-search, #ide-problems"))) return;
   if (!keyPanel.hidden && !gitRoot.contains(event.target as Node)) showKeyPanel(false);
   else if (!gitRoot.hidden) gitPanel.toggle();
 });
@@ -1087,7 +1105,7 @@ async function restorePanes(): Promise<boolean> {
   const saved = savedPanes(localStorage.getItem(PANES_STORAGE), known);
   // Ältere Versionen kannten nur einen Bereich.
   const ids = saved.length ? saved : known.filter((id) => id === lastActive);
-  const results = await Promise.allSettled(ids.map(loadChat));
+  const results = await Promise.allSettled(ids.map(loadPaneChat));
 
   let count = 0;
   const errors: string[] = [];

@@ -1,0 +1,135 @@
+.project-search {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
+  color: var(--text);
+  background: var(--surface);
+  font-size: 13px;
+  padding: 10px;
+  gap: 8px;
+  box-sizing: border-box;
+}
+.project-search [hidden] {
+  display: none !important;
+}
+.project-search form,
+.project-search .ps-filter[open] {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.project-search .ps-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.project-search :is(input, button) {
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: 4px 7px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.project-search input {
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 95px;
+  border-color: var(--field-border);
+}
+.project-search :is(summary, button) {
+  cursor: pointer;
+}
+.project-search :is(summary, button):hover {
+  background: var(--hover);
+}
+.project-search :is(input, button, summary):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+.project-search button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.project-search :is([aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--blue-soft);
+  color: var(--blue);
+  border-color: var(--blue);
+}
+.project-search [data-confirm] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.project-search [data-confirm]:hover {
+  background: var(--accent-hover);
+}
+.project-search :is(output, small, .ps-filter) {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.project-search summary {
+  padding: 4px;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.project-search .ps-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--warning);
+  max-height: 9em;
+  overflow: auto;
+  flex: none;
+}
+.project-search .ps-note:empty {
+  display: none;
+}
+.project-search .ps-list {
+  overflow: auto;
+  flex: 1 0 90px;
+}
+.project-search .ps-list details {
+  border-top: 1px solid var(--border);
+}
+.project-search .ps-list .ps-row {
+  flex-wrap: nowrap;
+}
+.project-search .ps-hit {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border-color: transparent;
+}
+.project-search .ps-hit small {
+  min-width: 3ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.project-search code {
+  font: 12px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.project-search mark {
+  background: color-mix(in srgb, var(--warning) 24%, transparent);
+  color: inherit;
+}
+.project-search .ps-review:not([hidden]) + .ps-list mark {
+  background: var(--danger-soft);
+  color: var(--danger);
+  text-decoration: line-through;
+}
+.project-search ins {
+  color: var(--blue);
+  background: var(--blue-soft);
+  padding-inline: 3px;
+}

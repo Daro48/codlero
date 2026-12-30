@@ -1,4 +1,4 @@
-//! Liest Ordner und Dateien des Projekts für die Codeansicht. Geschrieben wird hier nie.
+//! Projektfreigaben, Pfadprüfung und versionierte UTF-8-Dateien.
 
 use std::{
     fs::{self, File},
@@ -7,9 +7,48 @@ use std::{
 };
 
 use serde::Serialize;
-use tauri::AppHandle;
+use sha2::{Digest, Sha256};
+use std::{collections::HashMap, sync::Mutex};
+use tauri::{AppHandle, Manager};
 
-const MAX_SIZE: u64 = 1024 * 1024;
+#[derive(Default)]
+pub(crate) struct Projects(Mutex<HashMap<String, PathBuf>>);
+impl Projects {
+    pub(crate) fn register(&self, path: &str) -> Result<(), String> {
+        let root = Path::new(path)
+            .canonicalize()
+            .map_err(|e| format!("Projekt nicht erreichbar: {e}"))?;
+        self.0
+            .lock()
+            .map_err(|_| "Projektliste gesperrt")?
+            .insert(path.into(), root);
+        Ok(())
+    }
+}
+pub(crate) fn registered_project(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
+    let root = crate::project_dir(app, path)?
+        .canonicalize()
+        .map_err(|e| format!("Projekt nicht erreichbar: {e}"))?;
+    if app
+        .state::<Projects>()
+        .0
+        .lock()
+        .map_err(|_| "Projektliste gesperrt")?
+        .get(path)
+        != Some(&root)
+    {
+        return Err("Bitte öffne den Projektordner erneut.".into());
+    }
+    Ok(root)
+}
+pub(crate) fn revision(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+pub(crate) const MAX_SIZE: u64 = 1024 * 1024;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,22 +66,32 @@ pub struct FileContent {
     pub size: u64,
     /// Warum es keinen Text gibt.
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    #[serde(skip)]
+    pub(crate) bom: bool,
 }
 
 #[tauri::command]
-pub async fn list_dir(app: AppHandle, project_path: String, path: String) -> Result<Vec<DirEntry>, String> {
-    let project = crate::project_dir(&app, &project_path)?;
-    in_background(move || list(&project, &path)).await
+pub async fn list_dir(
+    app: AppHandle,
+    project_path: String,
+    path: String,
+) -> Result<Vec<DirEntry>, String> {
+    in_background(move || list(&registered_project(&app, &project_path)?, &path)).await
 }
 
 #[tauri::command]
-pub async fn read_file(app: AppHandle, project_path: String, path: String) -> Result<FileContent, String> {
-    let project = crate::project_dir(&app, &project_path)?;
-    in_background(move || read(&project, &path)).await
+pub async fn read_file(
+    app: AppHandle,
+    project_path: String,
+    path: String,
+) -> Result<FileContent, String> {
+    in_background(move || read(&registered_project(&app, &project_path)?, &path)).await
 }
 
 /// Große Ordner und langsame Laufwerke sollen die anderen Aufgaben nicht aufhalten.
-async fn in_background<T: Send + 'static>(
+pub(crate) async fn in_background<T: Send + 'static>(
     task: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(task)
@@ -51,10 +100,43 @@ async fn in_background<T: Send + 'static>(
 }
 
 /// Löst einen relativen Pfad auf und lässt nichts außerhalb des Projektordners zu, auch nicht über Verknüpfungen.
-fn resolve(project: &Path, path: &str) -> Result<PathBuf, String> {
+pub(crate) fn validate(path: &str) -> Result<(), String> {
+    for part in path.split('/') {
+        let stem = part
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .trim_end()
+            .to_ascii_uppercase();
+        if part.is_empty()
+            || part.ends_with(['.', ' '])
+            || part.eq_ignore_ascii_case(".git")
+            || part
+                .chars()
+                .any(|c| c.is_control() || "\\:*?\"<>|".contains(c))
+            || matches!(
+                stem.as_str(),
+                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+            )
+            || ["COM", "LPT"].iter().any(|p| {
+                stem.strip_prefix(p)
+                    .is_some_and(|s| s.chars().count() == 1 && "0123456789¹²³".contains(s))
+            })
+        {
+            return Err("Ungültiger Pfad oder außerhalb des Projektordners.".into());
+        }
+    }
+    Ok(())
+}
+pub(crate) fn resolve(project: &Path, path: &str) -> Result<PathBuf, String> {
+    if !path.is_empty() {
+        validate(path)?;
+    }
     let outside = || "Dieser Pfad liegt außerhalb des Projektordners.".to_string();
     let failed = |err: std::io::Error| match err.kind() {
-        ErrorKind::NotFound | ErrorKind::NotADirectory => "Das gibt es nicht mehr. Es wurde gelöscht oder verschoben.".into(),
+        ErrorKind::NotFound | ErrorKind::NotADirectory => {
+            "Das gibt es nicht mehr. Es wurde gelöscht oder verschoben.".into()
+        }
         _ => format!("Der Pfad lässt sich nicht öffnen: {err}"),
     };
 
@@ -67,7 +149,14 @@ fn resolve(project: &Path, path: &str) -> Result<PathBuf, String> {
         target.push(name);
     }
     let real = target.canonicalize().map_err(failed)?;
-    if real.starts_with(&root) { Ok(real) } else { Err(outside()) }
+    if real
+        .strip_prefix(&root)
+        .is_ok_and(|rel| !rel.iter().any(|s| s.eq_ignore_ascii_case(".git")))
+    {
+        Ok(real)
+    } else {
+        Err(outside())
+    }
 }
 
 /// Der Inhalt eines Ordners, Unterordner zuerst.
@@ -76,24 +165,31 @@ fn list(project: &Path, path: &str) -> Result<Vec<DirEntry>, String> {
     let mut entries: Vec<DirEntry> = fs::read_dir(dir)
         .map_err(|err| format!("Der Ordner lässt sich nicht lesen: {err}"))?
         .flatten()
-        .filter(|entry| entry.file_name() != ".git")
+        .filter(|entry| !entry.file_name().eq_ignore_ascii_case(".git"))
         .map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
             let is_dir = entry.file_type().is_ok_and(|kind| {
-                kind.is_dir() || (kind.is_symlink() && fs::metadata(entry.path()).is_ok_and(|target| target.is_dir()))
+                kind.is_dir()
+                    || (kind.is_symlink()
+                        && fs::metadata(entry.path()).is_ok_and(|target| target.is_dir()))
             });
             DirEntry {
-                path: if path.is_empty() { name.clone() } else { format!("{path}/{name}") },
+                path: if path.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{path}/{name}")
+                },
                 name,
                 is_dir,
             }
         })
         .collect();
-    entries.sort_by_cached_key(|entry| (!entry.is_dir, entry.name.to_lowercase(), entry.name.clone()));
+    entries
+        .sort_by_cached_key(|entry| (!entry.is_dir, entry.name.to_lowercase(), entry.name.clone()));
     Ok(entries)
 }
 
-fn read(project: &Path, path: &str) -> Result<FileContent, String> {
+pub(crate) fn read(project: &Path, path: &str) -> Result<FileContent, String> {
     let failed = |err: std::io::Error| format!("Die Datei lässt sich nicht lesen: {err}");
     let file = resolve(project, path)?;
     let info = fs::metadata(&file).map_err(failed)?;
@@ -105,24 +201,39 @@ fn read(project: &Path, path: &str) -> Result<FileContent, String> {
         text: None,
         size,
         reason: Some(reason.into()),
+        revision: None,
+        bom: false,
     };
     // Die Datei kann beim Lesen noch wachsen, deshalb zählt am Ende die gelesene Menge.
     let mut bytes = Vec::new();
     if info.len() <= MAX_SIZE {
         let opened = File::open(&file).map_err(failed)?;
-        opened.take(MAX_SIZE + 1).read_to_end(&mut bytes).map_err(failed)?;
+        opened
+            .take(MAX_SIZE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(failed)?;
     }
     let size = info.len().max(bytes.len() as u64);
     if size > MAX_SIZE {
-        return Ok(without_text(size, "Die Datei ist größer als 1 MB und wird deshalb nicht angezeigt."));
+        return Ok(without_text(
+            size,
+            "Die Datei ist größer als 1 MB und wird deshalb nicht angezeigt.",
+        ));
     }
     if bytes.contains(&0) {
-        return Ok(without_text(size, "Das ist eine Binärdatei, sie lässt sich nicht als Text anzeigen."));
+        return Ok(without_text(
+            size,
+            "Das ist eine Binärdatei, sie lässt sich nicht als Text anzeigen.",
+        ));
     }
 
-    let text = String::from_utf8_lossy(&bytes);
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return Ok(without_text(size, "Die Datei ist nicht UTF-8-kodiert."));
+    };
     Ok(FileContent {
-        text: Some(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string()),
+        revision: Some(revision(&bytes)),
+        bom: text.starts_with('\u{feff}'),
+        text: Some(text.strip_prefix('\u{feff}').unwrap_or(text).to_string()),
         size,
         reason: None,
     })
@@ -131,6 +242,24 @@ fn read(project: &Path, path: &str) -> Result<FileContent, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gespeichertes_projekt_nach_neustart() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("test.txt"), "Hallo").unwrap();
+        let saved = crate::project::inspect(dir.path(), None).unwrap().path;
+        for _ in 0..2 {
+            let projects = Projects::default();
+            let project = crate::project::inspect(Path::new(&saved), None).unwrap();
+            projects.register(&project.path).unwrap();
+            let root = projects.0.lock().unwrap()[&saved].clone();
+            assert_eq!(list(&root, "").unwrap()[0].path, "test.txt");
+            assert_eq!(
+                read(&root, "test.txt").unwrap().text.as_deref(),
+                Some("Hallo")
+            );
+        }
+    }
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("codlero-{}-{name}", std::process::id()));
@@ -166,7 +295,10 @@ mod tests {
         }
         let entries = list(&dir, "").unwrap();
         let names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
-        assert_eq!(names, ["Docs", "src", ".gitignore", "A.txt", "b.txt", "c.txt"]);
+        assert_eq!(
+            names,
+            ["Docs", "src", ".gitignore", "A.txt", "b.txt", "c.txt"]
+        );
         assert!(entries[1].is_dir && !entries[2].is_dir);
     }
 
@@ -179,7 +311,10 @@ mod tests {
         assert_eq!(list(&dir, "").unwrap()[0].path, "Übung");
         let entries = list(&dir, "Übung/Größe").unwrap();
         assert_eq!(entries[0].path, "Übung/Größe/schön.txt");
-        assert_eq!(read(&dir, &entries[0].path).unwrap().text.unwrap(), "Grüße\r\n");
+        assert_eq!(
+            read(&dir, &entries[0].path).unwrap().text.unwrap(),
+            "Grüße\r\n"
+        );
     }
 
     #[test]
@@ -192,17 +327,43 @@ mod tests {
         fs::write(secret.join("a.txt"), "geheim").unwrap();
         link_dir(&secret, &dir.join("link"));
         link_dir(&dir.join("src"), &dir.join("innen"));
+        assert!(crate::file_ops::target(&dir, "link", false).is_err());
+        assert!(crate::file_ops::save(&dir, "link/a.txt", "x", &revision(b"geheim")).is_err());
+        assert_eq!(fs::read(secret.join("a.txt")).unwrap(), b"geheim");
+        for path in ["link/neu", "innen/neu"] {
+            assert!(crate::file_ops::target(&dir, path, true).is_err());
+        }
 
         let absolute = secret.join("a.txt").to_string_lossy().into_owned();
-        for path in ["../geheim/a.txt", "src/../../geheim/a.txt", "/a.txt", "link/a.txt", &absolute] {
-            assert!(read(&dir, path).unwrap_err().contains("außerhalb"), "{path}");
+        for path in [
+            "../geheim/a.txt",
+            "src/../../geheim/a.txt",
+            "/a.txt",
+            "link/a.txt",
+            &absolute,
+        ] {
+            assert!(
+                read(&dir, path).unwrap_err().contains("außerhalb"),
+                "{path}"
+            );
         }
         for path in ["..", "src/..", "/", "link"] {
-            assert!(list(&dir, path).unwrap_err().contains("außerhalb"), "{path}");
+            assert!(
+                list(&dir, path).unwrap_err().contains("außerhalb"),
+                "{path}"
+            );
         }
         #[cfg(windows)]
-        for path in ["..\\geheim\\a.txt", "C:a.txt", "C:\\Windows\\win.ini", "\\\\localhost\\c$\\a.txt"] {
-            assert!(read(&dir, path).unwrap_err().contains("außerhalb"), "{path}");
+        for path in [
+            "..\\geheim\\a.txt",
+            "C:a.txt",
+            "C:\\Windows\\win.ini",
+            "\\\\localhost\\c$\\a.txt",
+        ] {
+            assert!(
+                read(&dir, path).unwrap_err().contains("außerhalb"),
+                "{path}"
+            );
         }
 
         // Verknüpfungen innerhalb des Projekts sind in Ordnung.
@@ -224,7 +385,10 @@ mod tests {
         let large = read(&dir, "gross.txt").unwrap();
         assert!(large.text.is_none() && large.reason.unwrap().contains("1 MB"));
         assert_eq!(large.size, MAX_SIZE + 1);
-        assert_eq!(read(&dir, "passt.txt").unwrap().text.unwrap().len() as u64, MAX_SIZE);
+        assert_eq!(
+            read(&dir, "passt.txt").unwrap().text.unwrap().len() as u64,
+            MAX_SIZE
+        );
         assert_eq!(read(&dir, "leer.txt").unwrap().text.unwrap(), "");
 
         assert!(read(&dir, "fehlt.txt").unwrap_err().contains("gelöscht"));

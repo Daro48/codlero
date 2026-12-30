@@ -1,0 +1,144 @@
+body {
+  --rail: 46px;
+  --status-height: 27px;
+}
+
+#ide-activity {
+  flex: 0 0 var(--rail);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding-block: 8px;
+  background: var(--code-bg);
+  border-right: 1px solid var(--border);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+
+#ide-activity button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  width: 34px;
+  height: 34px;
+  color: var(--muted);
+}
+
+#ide-activity .label { display: none; }
+#ide-activity .icon { width: 19px; height: 19px; }
+#ide-activity button:hover { background: var(--surface); color: var(--text); }
+#ide-activity :is([aria-pressed=true], [aria-expanded=true]),
+#ide-status [aria-pressed=true] {
+  background: var(--blue-soft);
+  color: var(--blue);
+  box-shadow: inset 2px 0 var(--blue);
+}
+#ide-focus-editor { margin-top: auto; }
+#ide-focus-editor[hidden] + button { margin-top: auto; }
+
+body .workspace { min-width: 0; }
+#ide-stage {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  container-type: inline-size;
+}
+#ide-editor, #ide-chats {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+#ide-chats { display: flex; }
+#ide-chats #panes { min-height: 0; overflow: auto; }
+#ide-editor:not([hidden]) + #ide-chats {
+  border-left: 1px solid var(--border);
+  flex: none;
+  width: clamp(280px, var(--size, 36%), 56%);
+}
+#ide-editor[hidden] + #ide-chats > .resizer { display: none; }
+#ide-search, #ide-bottom {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface);
+  overflow: hidden;
+}
+#ide-search {
+  flex: none;
+  width: clamp(250px, var(--size, 330px), 36vw);
+  border-left: 1px solid var(--border);
+}
+#ide-bottom {
+  height: clamp(90px, var(--size, 210px), 55vh);
+  flex: none;
+  border-top: 1px solid var(--border);
+}
+#ide-problems { flex: 1; min-height: 0; overflow: auto; }
+body #terminal-panel { max-height: 60vh; }
+#ide-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  flex: none;
+  height: var(--status-height);
+  border-top: 1px solid var(--border);
+  background: var(--code-bg);
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+}
+#ide-status button { padding: 0 6px; height: 21px; }
+#ide-language { overflow: hidden; text-overflow: ellipsis; }
+#ide-status .spacer { flex: 1; }
+body #git-panel { max-width: 36vw; }
+body #files-panel { max-width: 42vw; }
+body:has(#ide-editor:not([hidden])) #files-panel { width: var(--size, 310px); }
+@container (width < 620px) {
+  #ide-stage #ide-editor:not([hidden]) + #ide-chats {
+    width: 100%;
+    border: 0;
+  }
+  #ide-stage #ide-editor:has(+ #ide-chats:not([hidden])) { display: none; }
+  #ide-chats > .resizer { display: none; }
+}
+@media (max-width: 1180px) {
+  body :is(#files-panel, #git-panel, #ide-search) {
+    position: fixed;
+    inset: var(--topbar-height) 0 0 auto;
+    z-index: 20;
+    max-width: calc(100vw - var(--rail));
+    min-width: min(250px, 100vw - var(--rail));
+    box-shadow: var(--shadow-overlay);
+  }
+}
+@media (max-width: 760px) {
+  body #sidebar {
+    position: fixed;
+    inset: var(--topbar-height) auto 0 var(--rail);
+    width: clamp(160px, var(--size, 220px), 75vw);
+    z-index: 19;
+    box-shadow: var(--shadow-overlay);
+  }
+  #sidebar .brand { display: none; }
+  .workspace .topbar { overflow-x: auto; scrollbar-width: thin; }
+  #ide-status { gap: 5px; padding-inline: 4px; }
+}
+@media (max-width: 440px), (max-height: 340px) {
+  body { --rail: 38px; }
+  #ide-activity { gap: 2px; padding-block: 3px; }
+  #ide-activity button { width: 30px; height: 30px; }
+  #ide-activity button:focus-visible { outline-offset: -2px; }
+  #sidebar { overflow-y: auto; }
+}
+@media (max-height: 380px) {
+  #ide-bottom, body #terminal-panel { max-height: 46vh; min-height: 0; }
+}

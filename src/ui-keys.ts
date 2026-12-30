@@ -1,5 +1,5 @@
 /** Bereiche mit eigener Bedienung, dort greift die Seite nie ein. */
-const PANELS = "#terminal-panel, #files-panel, #git-panel, #key-panel";
+const PANELS = "#terminal-panel, #files-panel, #git-panel, #key-panel, #ide-editor, #ide-search, #ide-bottom, #ide-activity, #ide-status, .resizer";
 const FIELDS = "input, textarea, [contenteditable]";
 const CONTROLS = "button, select, summary, a[href]";
 const MODIFIERS = ["Shift", "Control", "Alt", "AltGraph", "Meta"];

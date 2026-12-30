@@ -1,9 +1,13 @@
 mod chats;
 mod cli;
+mod file_ops;
+mod file_watch;
 mod files;
 mod git;
 mod images;
+mod lsp;
 mod project;
+mod project_search;
 mod remote;
 mod secrets;
 mod sidecar;
@@ -161,8 +165,13 @@ async fn git_push(app: AppHandle, project_path: String) -> Result<(), String> {
 
 // --- Projekt und Agenten ---
 #[tauri::command]
-fn inspect_project(app: AppHandle, path: String) -> Result<Project, String> {
-    checked_project(&app, &path)
+async fn inspect_project(app: AppHandle, path: String) -> Result<Project, String> {
+    files::in_background(move || {
+        let project = checked_project(&app, &path)?;
+        app.state::<files::Projects>().register(&path)?;
+        Ok(project)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -309,6 +318,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(Terminals::default())
+        .manage(files::Projects::default())
+        .manage(file_watch::Watches::default())
+        .manage(lsp::LspState::default())
         .setup(|app| {
             let handle = app.handle().clone();
             app.manage(Sidecar::new(
@@ -349,6 +361,23 @@ pub fn run() {
             cli::take_project_to_open,
             files::list_dir,
             files::read_file,
+            file_ops::create_file,
+            file_ops::create_dir,
+            file_ops::move_entry,
+            file_ops::delete_entry,
+            file_ops::write_file,
+            file_ops::reveal_entry,
+            file_watch::watch_project,
+            file_watch::unwatch_project,
+            project_search::project_search_start,
+            project_search::project_search_cancel,
+            project_search::project_search_replace,
+            lsp::lsp_detect,
+            lsp::lsp_start,
+            lsp::lsp_request,
+            lsp::lsp_notify,
+            lsp::lsp_cancel,
+            lsp::lsp_stop,
             terminal::terminal_open,
             terminal::terminal_write,
             terminal::terminal_resize,
@@ -359,6 +388,8 @@ pub fn run() {
         .expect("error while running tauri application")
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                lsp::shutdown_all(&app.state::<lsp::LspState>());
+                app.state::<file_watch::Watches>().clear();
                 app.state::<Terminals>().close_all();
             }
         });

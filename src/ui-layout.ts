@@ -16,7 +16,8 @@ export function followPanel(root: HTMLElement, button: HTMLElement, state: "aria
 
 /** Klappt die Seitenleiste ein und aus und merkt sich das. */
 export function setupSidebar(sidebar: HTMLElement, button: HTMLElement) {
-  sidebar.hidden = localStorage.getItem(SIDEBAR_STORAGE) === "hidden";
+  const saved = localStorage.getItem(SIDEBAR_STORAGE);
+  sidebar.hidden = saved === "hidden" || (saved === null && window.innerWidth <= 760);
   followPanel(sidebar, button, "aria-expanded");
   button.addEventListener("click", () => {
     sidebar.hidden = !sidebar.hidden;

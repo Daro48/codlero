@@ -1,11 +1,14 @@
 /// <reference types="vite/client" />
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { affected, canMove, child, inside, remap, selection, snapshot, topLevel, validName, type Change } from "./explorer-model.ts";
 import hljs from "highlight.js/lib/common";
 import "./files.css";
 import { type Match, counterText, findMatches, matchFrom, movePosition, stepMatch } from "./files-search.ts";
 import {
   type DirEntry,
   type Row,
+  parentOf,
   coalesce,
   formatLines,
   formatSize,
@@ -52,6 +55,8 @@ const NO_FILE: Shown = {
 
 /** Zeichnungen auf einer Fläche von 16 x 16. */
 const ICONS = {
+  addFile: "M8 14H3V2h6l4 4v2M9 2v4h4M9 12h6m-3-3v6",
+  addFolder: "M7 13H2V3h5l2 2h5v3M9 12h6m-3-3v6",
   arrow: "m6 4 4 4-4 4",
   folder:
     "M2 12V4.5A1.5 1.5 0 0 1 3.5 3H6l1.7 2h4.8A1.5 1.5 0 0 1 14 6.5V12a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12Z",
@@ -111,12 +116,15 @@ export function createFilesPanel(
   const reload = iconButton("reload", "Neu laden", () => refresh());
   const close = iconButton("close", "Dateien schließen", () => toggle());
   const head = make("div", "files-head");
-  head.append(make("strong", "", "Dateien"), collapse, reload, close);
+  const addFile = iconButton("addFile", "Neue Datei", () => edit("create_file", targetFolder()));
+  const addFolder = iconButton("addFolder", "Neuer Ordner", () => edit("create_dir", targetFolder()));
+  head.append(make("strong", "", "Dateien"), addFile, addFolder, collapse, reload, close);
 
   const treeNote = make("p", "hint files-note");
   treeNote.setAttribute("role", "status");
   const tree = make("div", "files-tree");
   tree.setAttribute("role", "tree");
+  tree.setAttribute("aria-multiselectable", "true");
   tree.setAttribute("aria-label", "Ordnerstruktur");
   const side = make("div", "files-side");
   side.append(treeNote, tree);
@@ -173,6 +181,12 @@ export function createFilesPanel(
   ).node;
   const panel = make("div", "files-panel");
   panel.append(head, noProject, body);
+  const notice = make("div", "files-notice");
+  notice.setAttribute("role", "alert");
+  head.after(notice);
+  const menu = make("div", "files-menu");
+  menu.setAttribute("popover", "auto");
+  panel.append(menu);
   root.replaceChildren(panel);
 
   let project = "";
@@ -182,6 +196,15 @@ export function createFilesPanel(
   let nodes = new Map<string, HTMLElement>();
   /** Die Zeile, auf der die Tastatur steht. */
   let active = "";
+  const states = new Map<string, ReturnType<typeof snapshot>>();
+  let selected = new Set<string>();
+  let anchor = "";
+  let restoreTop: number | undefined;
+  let hiddenTop = 0;
+  let editing: HTMLInputElement | undefined;
+  let dialog: HTMLDialogElement | undefined;
+  let dragging: string[] = [];
+  let busy = false;
   let openPath = "";
   let shown = NO_FILE;
   let fileRequest = 0;
@@ -214,26 +237,34 @@ export function createFilesPanel(
   function buildRow(path: string): HTMLElement {
     const node = make("div");
     node.dataset.path = path;
+    node.tabIndex = -1;
+    node.draggable = true;
     node.setAttribute("role", "treeitem");
     node.append(icon("arrow"), icon("file"), make("span", "files-name"), make("span", "files-hint"));
     return node;
   }
 
+  const rendered = new WeakMap<HTMLElement, string>();
   function renderRow(node: HTMLElement, row: Row) {
     const note = folderNote(row);
+    const tab = row.path === active ? 0 : -1;
+    const marked = String(selected.has(row.path));
+    if (node.tabIndex !== tab) node.tabIndex = tab;
+    if (node.getAttribute("aria-selected") !== marked) node.setAttribute("aria-selected", marked);
+    // Der Pfad eines Knotens bleibt fest. Auswahl und Tabindex ändern sich auch ohne drawTree.
+    const key = [row.isDir, row.expanded, row.position, row.siblings, folderErrors.has(row.path), note].join("|");
+    if (rendered.get(node) === key) return;
+    rendered.set(node, key);
     node.className = isHeavy(row) ? "files-row files-heavy" : "files-row";
     node.title = note ? `${row.path}: ${note}` : row.path;
-    node.tabIndex = row.path === active ? 0 : -1;
     node.style.setProperty("--files-level", String(row.level));
     node.setAttribute("aria-level", String(row.level));
     node.setAttribute("aria-posinset", String(row.position));
     node.setAttribute("aria-setsize", String(row.siblings));
     if (row.isDir) {
       node.setAttribute("aria-expanded", String(row.expanded));
-      node.removeAttribute("aria-selected");
     } else {
       node.removeAttribute("aria-expanded");
-      node.setAttribute("aria-selected", String(row.path === openPath));
     }
     const [, symbol, name, hint] = node.children;
     setIcon(symbol, row.isDir ? (row.expanded ? "folderOpen" : "folder") : "file");
@@ -244,12 +275,14 @@ export function createFilesPanel(
 
   /** Gleicht die Zeilen ab, statt sie neu zu bauen. So bleiben Fokus und Scrollposition erhalten. */
   function drawTree() {
+    if (editing || restoreTop !== undefined || dirty.size) return;
     const rows = visibleRows(folders, expanded);
     const hadFocus = tree.contains(document.activeElement);
     const scrollTop = side.scrollTop;
     active = keepActive(rows, active);
 
     const visible = new Set(rows.map(({ path }) => path));
+    for (const path of selected) if (!visible.has(path)) selected.delete(path);
     for (const [path, node] of nodes) {
       if (visible.has(path)) continue;
       node.remove();
@@ -266,7 +299,8 @@ export function createFilesPanel(
       if (node === next) next = next.nextElementSibling;
       else tree.insertBefore(node, next);
     }
-    if (hadFocus && !tree.contains(document.activeElement)) nodes.get(active)?.focus({ preventScroll: true });
+    tree.tabIndex = rows.length ? -1 : 0;
+    if (hadFocus) (nodes.get(active) ?? tree).focus({ preventScroll: true });
 
     const error = folderErrors.get("");
     treeNote.textContent = error ?? (rows.length ? "" : folders.has("") ? "Der Ordner ist leer." : "Wird geladen …");
@@ -287,7 +321,7 @@ export function createFilesPanel(
     if (open) expanded.add(path);
     else expanded.delete(path);
     drawTree();
-    if (open) refresh();
+    if (open) void update([path, ...[...expanded].filter(p => p.startsWith(path + "/"))]);
   }
 
   function collapseAll() {
@@ -295,12 +329,10 @@ export function createFilesPanel(
     drawTree();
   }
 
-  function openFile(path: string) {
-    const before = nodes.get(openPath);
-    before?.setAttribute("aria-selected", "false");
+  function openFile(path: string, editor = false) {
     openPath = path;
-    nodes.get(path)?.setAttribute("aria-selected", "true");
     void loadFile();
+    if (editor) window.dispatchEvent(new CustomEvent("codlero:open-file", { detail: { projectPath: project, path } }));
   }
 
   // --- Codeansicht ---
@@ -676,6 +708,8 @@ export function createFilesPanel(
   // --- Laden ---
 
   async function loadFolder(path: string) {
+    const token = Symbol();
+    requests.set(path, token);
     const from = project;
     const target = folders;
     let entries: DirEntry[] | undefined;
@@ -685,7 +719,9 @@ export function createFilesPanel(
     } catch (err) {
       error = String(err);
     }
-    if (target !== folders || from !== context.projectPath()) return;
+    if (target !== folders || requests.get(path) !== token) return;
+    requests.delete(path);
+    if (from !== context.projectPath()) return;
     if (entries) {
       folders.set(path, entries);
       folderErrors.delete(path);
@@ -695,42 +731,79 @@ export function createFilesPanel(
     }
   }
 
-  /** Liest die sichtbaren Ordner und die offene Datei neu. */
+  const requests = new Map<string, symbol>();
+  async function update(paths: Iterable<string>) {
+    const target = folders;
+    const pending = new Set([...paths, ...dirty]);
+    dirty.clear();
+    await Promise.all([...pending].map(loadFolder));
+    // Nach einem Verschieben dürfen alte Zeilen die umgebogene Auswahl nicht verwerfen.
+    if (target !== folders || project !== context.projectPath() || root.hidden || dirty.size || requests.size) return;
+    const top = restoreTop;
+    restoreTop = undefined;
+    drawTree();
+    if (top !== undefined) side.scrollTop = top;
+  }
+
   const load = coalesce(async () => {
     if (root.hidden || !project) return;
-    const from = project;
-    const open = visibleRows(folders, expanded).filter((row) => row.expanded);
-    await Promise.all([loadFile(), ...["", ...open.map(({ path }) => path)].map(loadFolder)]);
-    if (from === project) drawTree();
+    await Promise.all([loadFile(), update(["", ...expanded])]);
   });
 
   function reset(projectPath: string) {
+    editing?.blur();
+    dialog?.close();
+    menu.hidePopover();
+    notice.replaceChildren();
+    dragging = [];
+    clearTimeout(changeTimer);
+    changeTimer = 0;
+    previewDirty = false;
+    dirty.clear();
+    requests.clear();
+    const top = restoreTop ?? (root.hidden ? hiddenTop : side.scrollTop);
+    if (project) states.set(project, { expanded, selected, active, anchor, openPath, top });
     project = projectPath;
     folders = new Map();
     folderErrors = new Map();
-    expanded = new Set();
+    const state = states.get(project) ?? snapshot();
+    ({ expanded, selected, active, anchor, openPath } = state);
+    restoreTop = project ? state.top : undefined;
     nodes = new Map();
-    active = openPath = "";
     fileRequest++;
+    if (tree.contains(document.activeElement)) {
+      tree.tabIndex = 0;
+      tree.focus({ preventScroll: true });
+    }
     tree.replaceChildren();
     show(NO_FILE);
     drawTree();
     noProject.hidden = Boolean(project);
-    body.hidden = collapse.disabled = reload.disabled = !project;
+    body.hidden = collapse.disabled = reload.disabled = addFile.disabled = addFolder.disabled = !project;
+    treeNote.textContent = "Wird geladen …";
+    treeNote.hidden = false;
+    void syncWatch();
   }
 
   function refresh() {
-    if (root.hidden) return;
     const projectPath = context.projectPath();
     if (projectPath !== project) reset(projectPath);
+    else if (project && watched !== project) void syncWatch();
     void load();
   }
 
   function toggle() {
     const hadFocus = root.contains(document.activeElement);
+    if (!root.hidden) {
+      hiddenTop = side.scrollTop;
+      menu.hidePopover();
+      editing?.blur();
+      dialog?.close();
+    }
     root.hidden = !root.hidden;
     if (!root.hidden) {
       opener = document.activeElement;
+      if (restoreTop === undefined) side.scrollTop = hiddenTop;
       refresh();
     } else if (hadFocus && opener instanceof HTMLElement) {
       opener.focus();
@@ -742,23 +815,347 @@ export function createFilesPanel(
   const rowOf = (event: Event) =>
     (event.target as Element).closest<HTMLElement>("[role=treeitem]")?.dataset.path;
 
+  function report(message: string) {
+    notice.replaceChildren(make("span", "", message), iconButton("close", "Hinweis schließen", () => notice.replaceChildren()));
+  }
+
+  const dirty = new Set<string>();
+  let previewDirty = false;
+  let changeTimer = 0;
+  let watched = "";
+  let listening = false;
+  const syncWatch = coalesce(async () => {
+    const from = project;
+    if (watched && watched !== from) {
+      try {
+        await invoke("unwatch_project", { projectPath: watched });
+      } catch (error) {
+        report("Überwachung konnte nicht beendet werden. " + error);
+      }
+      watched = "";
+    }
+    if (!from || from !== project || watched === from) return;
+    try {
+      if (!listening) {
+        await listen<Change>("codlero:file-changed", ({ payload }) => {
+          if (payload.projectPath !== project || project !== context.projectPath() || !project) return;
+          window.dispatchEvent(new CustomEvent("codlero:file-changed", { detail: payload }));
+          if (payload.projectPath === project) changed(payload);
+        });
+        listening = true;
+      }
+      if (from !== project) return;
+      await invoke("watch_project", { projectPath: from });
+      watched = from;
+    } catch (error) {
+      if (from === project) report("Dateiüberwachung ausgefallen. Bitte manuell neu laden. " + error);
+    }
+  });
+
+  function changed(change: Change) {
+    const map = (path: string) => remap(path, change);
+    if (change.kind === "deleted" || change.kind === "moved") {
+      active = map(active) || parentOf(change.path);
+      anchor = map(anchor);
+      selected = new Set([...selected].map(map).filter(Boolean));
+      expanded = new Set([...expanded].map(map).filter(Boolean));
+      for (const dir of expanded) if (inside(dir, change.path)) dirty.add(dir);
+      if (openPath !== map(openPath)) {
+        fileRequest++;
+        openPath = map(openPath);
+        if (!openPath) show(NO_FILE);
+      }
+    }
+    for (const dir of affected(change)) if (!dir || expanded.has(dir)) dirty.add(dir);
+    if (!change.path) for (const dir of expanded) dirty.add(dir);
+    for (const dir of dirty) requests.delete(dir);
+    if (openPath && (!change.path || inside(openPath, change.path))) previewDirty = true;
+    if (root.hidden) {
+      dirty.clear();
+      previewDirty = false;
+      return;
+    }
+    if ((!dirty.size && !previewDirty) || changeTimer) return;
+    changeTimer = window.setTimeout(() => {
+      changeTimer = 0;
+      if (previewDirty && !root.hidden) void loadFile();
+      previewDirty = false;
+      if (dirty.size && !root.hidden) void update(dirty);
+      dirty.clear();
+    }, 90);
+  }
+
+  const isDir = (path: string) => nodes.get(path)?.hasAttribute("aria-expanded");
+  const destination = (path: string) => isDir(path) ? path : parentOf(path);
+  const targetFolder = () => selected.has(active) ? destination(active) : "";
+  const focusTree = () => (nodes.get(active) ?? tree).focus({ preventScroll: true });
+
+  function select(path: string, ctrl = false, shift = false) {
+    const before = selected;
+    const order = shift ? visibleRows(folders, expanded).map(row => row.path) : [];
+    if (!shift) anchor = path;
+    else if (!nodes.has(anchor)) anchor = active;
+    selected = selection(order, selected, anchor, path, ctrl, shift);
+    for (const p of new Set([...before, ...selected])) nodes.get(p)?.setAttribute("aria-selected", String(selected.has(p)));
+    setActive(path);
+  }
+
+  type Operation = "create_file" | "create_dir" | "move_entry" | "delete_entry" | "reveal_entry";
+  async function run(command: Operation, paths: string[], target?: string, rename = false) {
+    if (busy || !project || project !== context.projectPath()) return;
+    const source = folders;
+    const projectPath = project;
+    const errors: string[] = [];
+    const touched = new Set<string>();
+    const successes: string[] = [];
+    busy = true;
+    try {
+      for (const path of paths) {
+        if (source !== folders || projectPath !== context.projectPath()) return;
+        try {
+          const newPath = target === undefined ? undefined : rename ? target : child(target, path.split("/").at(-1)!);
+          if (newPath !== undefined && !rename && !canMove(path, target!)) throw Error("Ungültiger Zielordner.");
+          const output = newPath ?? path;
+          if (newPath !== undefined || command.startsWith("create")) {
+            const exists = folders.get(parentOf(output))?.some(e => e.path.toLowerCase() === output.toLowerCase());
+            if (exists || successes.some(p => p.toLowerCase() === output.toLowerCase()))
+              throw Error("Ziel existiert bereits: " + output);
+          }
+          await invoke(command, { projectPath, path, ...(newPath === undefined ? {} : { newPath }) });
+          if (source !== folders) return;
+          if (command === "reveal_entry") continue;
+          touched.add(parentOf(path));
+          if (command !== "delete_entry") {
+            successes.push(output);
+            touched.add(parentOf(output));
+          }
+          if (newPath || command === "delete_entry")
+            changed({ projectPath, path: output, oldPath: path, kind: newPath ? "moved" : "deleted" });
+        } catch (error) {
+          errors.push(path + " – " + String(error));
+        }
+      }
+      if (source !== folders) return;
+      if (errors.length) report("Aktion fehlgeschlagen\n" + errors.join("\n"));
+      if (successes.length) {
+        selected = new Set(successes);
+        active = anchor = successes[0];
+        for (let dir = parentOf(active); dir; dir = parentOf(dir)) {
+          expanded.add(dir);
+          touched.add(dir);
+        }
+      }
+      if (touched.size && !root.hidden) {
+        await update(touched);
+        if (source === folders && successes.length && tree.contains(document.activeElement))
+          nodes.get(active)?.scrollIntoView({ block: "nearest" });
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  function edit(command: "create_file" | "create_dir" | "move_entry", path: string) {
+    if (busy || editing) return;
+    const rename = command === "move_entry";
+    const row = nodes.get(path);
+    const input = make("input", "files-edit");
+    editing = input;
+    input.placeholder = rename ? "Neuer Name" : command === "create_file" ? "Dateiname" : "Ordnername";
+    input.setAttribute("aria-label", input.placeholder);
+    input.value = rename ? path.split("/").at(-1)! : "";
+    input.spellcheck = false;
+    if (rename && row) row.append(input);
+    else if (row) row.after(input);
+    else tree.prepend(input);
+    input.addEventListener("blur", () => {
+      editing = undefined;
+      input.remove();
+      drawTree();
+    }, { once: true });
+    input.onkeydown = event => {
+      event.stopPropagation();
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      event.preventDefault();
+      const name = input.value;
+      if (event.key === "Enter" && !validName(name)) {
+        input.setCustomValidity("Bitte einen gültigen Windows-Namen ohne Pfad eingeben.");
+        input.reportValidity();
+        return;
+      }
+      input.blur();
+      focusTree();
+      if (event.key === "Escape") return;
+      const output = child(rename ? parentOf(path) : path, name);
+      if (!rename || output !== path) void run(command, [rename ? path : output], rename ? output : undefined, rename);
+    };
+    input.oninput = () => input.setCustomValidity("");
+    input.focus();
+    input.setSelectionRange(0, !isDir(path) && input.value.lastIndexOf(".") > 0 ? input.value.lastIndexOf(".") : input.value.length);
+  }
+
+  function confirmAction(paths: string[], move: boolean) {
+    if (!paths.length || busy) return;
+    const box = make("dialog", "files-dialog");
+    dialog = box;
+    const title = move ? "Verschieben" : "Löschen";
+    const field = make("input");
+    field.placeholder = "Zielordner, leer für Projektstamm";
+    field.setAttribute("aria-label", field.placeholder);
+    field.oninput = () => field.setCustomValidity("");
+    const submit = () => {
+      if (move && paths.some(path => !canMove(path, field.value))) {
+        field.setCustomValidity("Anderen gültigen Projektordner mit / angeben. Eigene Unterordner sind ausgeschlossen.");
+        field.reportValidity();
+        return;
+      }
+      box.close();
+      focusTree();
+      void run(move ? "move_entry" : "delete_entry", paths, move ? field.value : undefined);
+    };
+    box.append(make("strong", "", move ? "In welchen Ordner verschieben?" : "Einträge einschließlich aller Inhalte löschen?"),
+      make("p", "", paths.join("\n")));
+    if (move) box.append(field);
+    box.append(button("Abbrechen", "quiet", () => box.close()), button(title, move ? "" : "danger", submit));
+    box.onclose = () => { box.remove(); if (dialog === box) dialog = undefined; };
+    box.onkeydown = event => {
+      event.stopPropagation();
+      if (event.target === field && event.key === "Enter" && !event.isComposing) submit();
+    };
+    panel.append(box);
+    box.showModal();
+  }
+
+  function showMenu(path: string, x: number, y: number) {
+    if (path && !selected.has(path)) select(path);
+    if (path) setActive(path);
+    const paths = path ? [...selected] : [];
+    const dir = destination(path);
+    menu.replaceChildren();
+    function item(label: string, action: () => void) {
+      menu.append(button(label, "quiet", () => {
+        menu.hidePopover();
+        focusTree();
+        action();
+      }));
+    }
+    item("Neue Datei", () => edit("create_file", dir));
+    item("Neuer Ordner", () => edit("create_dir", dir));
+    if (paths.length === 1) {
+      if (!isDir(path)) item("Öffnen", () => openFile(path, true));
+      item("Umbenennen  ·  F2", () => edit("move_entry", path));
+    }
+    if (paths.length) {
+      item("Verschieben …", () => confirmAction(topLevel(new Set(paths)), true));
+      item("Pfad kopieren", () => void navigator.clipboard.writeText(paths.join("\n"))
+        .catch(error => report("Kopieren fehlgeschlagen. " + error)));
+    }
+    item("Im Windows Explorer anzeigen", () => void run("reveal_entry", paths.length ? paths : [""]));
+    if (paths.length) item("Löschen  ·  Entf", () => confirmAction(topLevel(new Set(paths)), false));
+    menu.showPopover();
+    const scale = menu.getBoundingClientRect().width / menu.offsetWidth || 1;
+    menu.style.left = Math.max(0, Math.min(x / scale, innerWidth / scale - menu.offsetWidth)) + "px";
+    menu.style.top = Math.max(0, Math.min(y / scale, innerHeight / scale - menu.offsetHeight)) + "px";
+    menu.querySelector("button")?.focus();
+  }
+
+  menu.onkeydown = event => {
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      menu.hidePopover();
+      focusTree();
+    } else if (["ArrowDown", "ArrowUp"].includes(event.key)) {
+      event.preventDefault();
+      const items = [...menu.querySelectorAll("button")];
+      const index = items.indexOf(document.activeElement as HTMLButtonElement);
+      items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+    }
+  };
+
+  side.oncontextmenu = event => {
+    if (editing) return;
+    event.preventDefault();
+    showMenu(rowOf(event) ?? "", event.clientX, event.clientY);
+  };
+
+  tree.ondragstart = event => {
+    const path = rowOf(event);
+    if (!path || editing || !event.dataTransfer) return event.preventDefault();
+    if (!selected.has(path)) select(path);
+    dragging = topLevel(selected);
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("application/x-codlero-entry", path);
+  };
+  function clearDrop() {
+    side.classList.remove("files-drop");
+    side.querySelector(".files-drop")?.classList.remove("files-drop");
+  }
+  side.ondragleave = clearDrop;
+  side.ondragend = () => { dragging = []; clearDrop(); };
+  side.ondragover = event => {
+    if (!dragging.length) return;
+    clearDrop();
+    const dir = destination(rowOf(event) ?? "");
+    if (dragging.every(path => canMove(path, dir))) {
+      event.preventDefault();
+      (nodes.get(dir) ?? side).classList.add("files-drop");
+    }
+  };
+  side.ondrop = event => {
+    if (!dragging.length) return;
+    event.preventDefault();
+    clearDrop();
+    const dir = destination(rowOf(event) ?? "");
+    if (dragging.every(path => canMove(path, dir))) void run("move_entry", dragging, dir);
+    dragging = [];
+  };
+
   tree.addEventListener("focusin", (event) => {
     const path = rowOf(event);
     if (path !== undefined) setActive(path);
   });
   tree.addEventListener("click", (event) => {
     const path = rowOf(event);
-    if (path === undefined) return;
+    if (path === undefined || editing) return;
+    select(path, event.ctrlKey || event.metaKey, event.shiftKey);
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.detail > 1) return;
     if (nodes.get(path)?.hasAttribute("aria-expanded")) setExpanded(path, !expanded.has(path));
     else openFile(path);
   });
+  tree.ondblclick = event => {
+    const path = rowOf(event);
+    if (path && !editing && !isDir(path) && !event.ctrlKey && !event.shiftKey) openFile(path, true);
+  };
   tree.addEventListener("keydown", (event) => {
-    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (editing || event.altKey || event.metaKey || event.isComposing) return;
+    if (event.ctrlKey && event.key !== " ") return;
+    const handled = () => { event.preventDefault(); event.stopPropagation(); };
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      handled();
+      const rect = (nodes.get(active) ?? tree).getBoundingClientRect();
+      return showMenu(active, rect.left, rect.bottom);
+    }
+    if (!active) return;
+    if (event.key === "F2") {
+      handled();
+      return edit("move_entry", active);
+    }
+    if (event.key === "Delete" && selected.size) {
+      handled();
+      return confirmAction(topLevel(selected), false);
+    }
+    if (event.key === "Escape" || event.ctrlKey) {
+      handled();
+      if (!searchBar.hidden && !event.ctrlKey) closeSearch();
+      else select(active, event.ctrlKey);
+      return;
+    }
     const action = keyAction(visibleRows(folders, expanded), active, event.key);
     if (!action) return;
-    event.preventDefault();
+    handled();
+    select(action.path, false, event.shiftKey);
     if (action.type === "focus") nodes.get(action.path)?.focus();
-    else if (action.type === "open") openFile(action.path);
+    else if (action.type === "open") openFile(action.path, event.key === "Enter");
     else setExpanded(action.path, action.type === "expand");
   });
 
@@ -798,6 +1195,7 @@ export function createFilesPanel(
   showWrap();
   // Der Ausgangszustand ohne Projekt, `show` würde bei gleichem Inhalt nichts tun.
   shown = { ...NO_FILE, note: "" };
-  reset("");
+  reset(context.projectPath());
+  void load();
   return { refresh, toggle };
 }
