@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MAX_TEXT, type Rows, lastLines } from "../src/terminal-text.ts";
+import { MAX_TEXT, type Rows, countLines, lastLines, previewText, withoutLastBreak } from "../src/terminal-text.ts";
 
 /** Nachbau des Puffers. Ein `>` am Anfang heißt, die Zeile setzt die vorige fort. */
 function rows(...lines: string[]): Rows {
@@ -51,4 +51,19 @@ test("halbiert beim Kürzen kein Emoji", () => {
     assert.ok(text.length <= MAX_TEXT);
     assert.ok(text.isWellFormed());
   }
+});
+
+test("entfernt genau einen abschließenden Umbruch vor dem Einfügen", () => {
+  for (const end of ["\r\n", "\r", "\n"]) {
+    assert.equal(withoutLastBreak(end), "");
+    assert.equal(withoutLastBreak("ls" + end), "ls");
+    assert.equal(withoutLastBreak("ls" + end + end), "ls" + end);
+    assert.equal(countLines(withoutLastBreak("ls" + end + end)), 2);
+  }
+  assert.equal(countLines("a\rb\nc\r\nd"), 4);
+});
+
+test("die Vorschau begrenzt Zeilen und Zeichen und macht Steuerzeichen sichtbar", () => {
+  const long = "😀".repeat(120);
+  assert.equal(previewText(long + "x\r\n\x1b[31m\r3\n4\n5\n6"), long + " …\n␛[31m\n3\n4\n5\n…");
 });

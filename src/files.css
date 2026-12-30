@@ -10,24 +10,60 @@
 }
 
 .files-head,
-.files-bar {
+.files-bar,
+.files-search {
   flex: none;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: 4px;
   border-bottom: 1px solid var(--border);
+}
+
+.files-head {
+  height: var(--topbar-height);
+  padding: 0 10px 0 16px;
 }
 
 .files-head strong {
   flex: 1;
+  min-width: 0;
 }
 
-.files-head button,
-.files-bar button {
+.files-icon {
   flex: none;
-  padding: 3px 10px;
-  font-size: 13px;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.files-button {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-small);
+  color: var(--muted);
+}
+
+.files-button:hover:not(:disabled, [aria-disabled="true"]) {
+  color: var(--text);
+}
+
+.files-button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.files-button[aria-pressed="true"],
+.files-button[aria-pressed="true"]:hover:not(:disabled) {
+  border-color: var(--accent-text);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 .files-note {
@@ -41,6 +77,40 @@
   flex: 1;
   min-height: 0;
   display: flex;
+}
+
+/* Leere Zustände. Die Ränder statt `justify-content` halten den Anfang beim Scrollen erreichbar. */
+
+.files-empty {
+  flex: 1;
+  min-height: 0;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  overflow-y: auto;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.files-empty .files-icon {
+  width: 36px;
+  height: 36px;
+  margin: auto 0 8px;
+  color: var(--muted);
+  stroke-width: 0.8;
+}
+
+.files-empty p {
+  max-width: 320px;
+  margin: 0 0 auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.files-failed :is(.files-icon, p) {
+  color: var(--danger);
 }
 
 /* Ordnerbaum */
@@ -61,34 +131,55 @@
 }
 
 .files-tree {
+  --files-step: 14px;
   padding: 6px;
   font-size: 13px;
 }
 
 .files-row {
+  position: relative;
   display: flex;
-  align-items: baseline;
-  gap: 4px;
-  padding: 2px 6px 2px calc(var(--files-level) * 12px - 6px);
-  border-radius: 6px;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px 2px calc((var(--files-level) - 1) * var(--files-step) + 4px);
+  border-radius: var(--radius-small);
   cursor: pointer;
   user-select: none;
 }
 
+/* Eine Linie je Ebene, jeweils unter dem Pfeil des Ordners darüber. */
 .files-row::before {
   content: "";
-  flex: none;
-  width: 12px;
+  position: absolute;
+  inset: 0 auto 0 9px;
+  width: calc((var(--files-level) - 1) * var(--files-step));
+  background: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px var(--files-step));
+  pointer-events: none;
+}
+
+.files-row .files-icon {
+  width: 15px;
+  height: 15px;
   color: var(--muted);
-  text-align: center;
 }
 
-.files-row[aria-expanded="false"]::before {
-  content: "▸";
+/* Der Pfeil. Dateien behalten nur seinen Platz. */
+.files-row .files-icon:first-child {
+  width: 12px;
+  height: 12px;
+  transition: transform 120ms;
 }
 
-.files-row[aria-expanded="true"]::before {
-  content: "▾";
+.files-row:not([aria-expanded]) .files-icon:first-child {
+  visibility: hidden;
+}
+
+.files-row[aria-expanded="true"] .files-icon:first-child {
+  transform: rotate(90deg);
+}
+
+.files-row[aria-expanded] .files-icon:nth-child(2) {
+  color: var(--blue);
 }
 
 .files-row:hover {
@@ -103,7 +194,8 @@
   background: var(--blue-soft);
 }
 
-.files-heavy {
+.files-row.files-heavy,
+.files-row.files-heavy .files-icon:nth-child(2) {
   color: var(--muted);
 }
 
@@ -129,7 +221,7 @@
   color: var(--danger);
 }
 
-/* Codeansicht */
+/* Kopf der Codeansicht */
 
 .files-viewer {
   flex: 1;
@@ -139,23 +231,86 @@
   flex-direction: column;
 }
 
+.files-bar {
+  height: 40px;
+  padding: 0 10px 0 14px;
+}
+
+/* Wird es eng, verschwinden zuerst die Ordner und erst dann der Dateiname. */
 .files-path {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
+  display: flex;
   font-size: 13px;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.files-crumbs,
+.files-crumb-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.files-crumbs {
+  flex: 0 1000 auto;
+  color: var(--muted);
+}
+
+.files-crumb::after {
+  content: "/";
+  margin-inline: 5px;
+  opacity: 0.6;
+}
+
+.files-crumb-name {
+  flex: 0 1 auto;
+  font-weight: 600;
+}
+
+/* Suche */
+
+.files-search {
+  padding: 5px 10px;
+  font-size: 13px;
+}
+
+.files-search-input {
+  flex: 1;
+  min-width: 0;
+  max-width: 320px;
+  padding: 3px 8px;
+}
+
+.files-counter {
+  flex: none;
+  margin-inline: 4px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.files-counter.error {
+  color: var(--danger);
+}
+
+.files-text::highlight(files-match) {
+  background-color: light-dark(#ffe9a3, #57481a);
+}
+
+.files-text::highlight(files-match-current) {
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+
+/* Code */
 
 .files-code {
   flex: 1;
   min-height: 0;
-  display: flex;
-  align-items: flex-start;
   overflow: auto;
   background: var(--bg);
-  font: 13px/1.5 "Cascadia Mono", Consolas, monospace;
+  font: 13px/20px "Cascadia Mono", Consolas, monospace;
   tab-size: 4;
 }
 
@@ -163,29 +318,97 @@
   outline-offset: -2px;
 }
 
-/* Die Nummern bleiben beim seitlichen Scrollen stehen und lassen sich nicht markieren. */
-.files-numbers {
+/* Die Mindestbreite kommt aus der längsten Zeile, sonst spränge der Scrollbalken mit jedem neuen Block. */
+.files-text {
+  --files-gutter: calc(var(--files-digits, 1) * 1ch + 26px);
+  width: max-content;
+  min-width: max(100%, var(--files-gutter) + var(--files-columns, 0) * 1ch + 16px);
+  margin: 0;
+  padding-block: 8px;
+  font: inherit;
+  white-space: pre;
+}
+
+/* Blöcke außerhalb des Sichtbaren kosten nichts, ihre Höhe steht vorher fest. */
+.files-block {
+  display: block;
+  content-visibility: auto;
+  contain-intrinsic-height: calc(var(--files-lines) * 20px);
+}
+
+.files-line {
+  position: relative;
+  min-height: 20px;
+  display: block;
+  padding: 0 16px 0 var(--files-gutter);
+}
+
+/* Die Nummern bleiben beim seitlichen Scrollen stehen und gehören nicht zum Text. */
+.files-line::before {
+  box-sizing: border-box;
+  content: attr(data-line);
+  content: attr(data-line) / "";
   position: sticky;
   left: 0;
-  flex: none;
-  padding: 8px 10px 8px 12px;
+  display: inline-block;
+  width: var(--files-gutter);
+  margin-left: calc(var(--files-gutter) * -1);
+  padding-right: 14px;
   background: var(--bg);
   color: var(--muted);
   text-align: right;
-  white-space: pre;
-  user-select: none;
 }
 
-.files-text {
+.files-line-current,
+.files-line-current::before {
+  background: var(--hover);
+}
+
+.files-line-current::before {
+  color: var(--text);
+}
+
+.files-wrap .files-text {
+  width: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Mit Umbruch lässt sich die Höhe nur schätzen, danach merkt sie sich der Browser. */
+.files-wrap .files-block {
+  contain-intrinsic-height: auto calc(var(--files-lines) * 20px);
+}
+
+.files-wrap .files-line::before {
+  position: absolute;
+  margin-left: 0;
+}
+
+/* Infozeile */
+
+.files-info {
   flex: none;
-  margin: 0;
-  padding: 8px 16px 8px 4px;
-  font: inherit;
-  white-space: pre;
+  min-width: 0;
+  padding: 4px 14px;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
-.files-text code {
-  font: inherit;
+.files-facts {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.files-copied {
+  flex: none;
+  color: var(--text);
 }
 
 @container (max-width: 520px) {
@@ -202,6 +425,10 @@
     max-height: 40%;
     border-right: 0;
     border-bottom: 1px solid var(--border);
+  }
+
+  .files-search-input {
+    max-width: none;
   }
 }
 

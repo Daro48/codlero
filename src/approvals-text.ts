@@ -41,6 +41,27 @@ export function diffLines(diff: string, isNewFile: boolean): DiffLine[] {
   });
 }
 
+export type ChangeCount = { added: number; removed: number };
+
+export function countChanges(lines: DiffLine[]): ChangeCount {
+  const count = { added: 0, removed: 0 };
+  for (const { kind } of lines) if (kind === "added" || kind === "removed") count[kind]++;
+  return count;
+}
+
+/** Der Umfang in Worten, denn „+12 −3“ lesen Screenreader unverständlich vor. */
+export function changeLabel({ added, removed }: ChangeCount, truncated: boolean): string {
+  const lines = (count: number) => `${truncated ? "mindestens " : ""}${count} ${count === 1 ? "Zeile" : "Zeilen"}`;
+  return `${lines(added)} hinzugefügt, ${lines(removed)} entfernt`;
+}
+
+export type Answer = { decision: "allow" } | { decision: "reject"; reason?: string };
+
+export function rejection(text: string): Answer {
+  const reason = text.trim();
+  return reason ? { decision: "reject", reason } : { decision: "reject" };
+}
+
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 const line = (label: string, text: string): Detail => ({ type: "line", label, text: reveal(text) });
 const json = (label: string, value: unknown): Detail => ({
@@ -97,6 +118,17 @@ export function describeRequest(request: ApprovalRequest): Description {
     reason: isText(request.reason) ? reveal(request.reason) : "",
     truncated: request.truncated === true,
   };
+}
+
+/** Löschen und alles, was codlero nicht einordnen kann. */
+export const isRisky = (request: ApprovalRequest) => request.kind === "delete" || describeKnown(request) === null;
+
+/** Der Pfad einer Anfrage, zerlegt in Ordner und Dateiname. Zusammen ergeben beide wieder den ganzen Pfad. */
+export function fileOf({ kind, path }: ApprovalRequest): { folder: string; name: string } | null {
+  if (!["write", "delete", "read"].includes(kind) || !isText(path)) return null;
+  // Erst trennen, dann sichtbar machen: reveal() fügt selbst Backslashes ein.
+  const [, folder = "", name = path] = /^(.*[\\/])?([^\\/]+[\\/]*)$/s.exec(path) ?? [];
+  return { folder: reveal(folder), name: reveal(name) };
 }
 
 /** Was ein Screenreader zu einer neuen Anfrage vorliest. */

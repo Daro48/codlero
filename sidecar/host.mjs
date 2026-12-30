@@ -1,5 +1,6 @@
 // @ts-check
 import { randomUUID } from "node:crypto";
+import { loginChatGPT, logoutChatGPT, runCodex } from "./codex.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { describeError } from "./errors.mjs";
@@ -493,6 +494,11 @@ export function createHost({ sdk, emit }) {
   async function runTurn(command, turn) {
     const key = command.agent;
     try {
+      if (command.model.id === "openai:codex") {
+        await closeSession(key);
+        const tools = board.tools(key, { readOnly: command.readOnly });
+        return await runCodex(command, emit, approve, turn.over.signal, board.withNews(key, tools));
+      }
       const session = await openSession(command);
       if (turn.cancelled) return { type: "done", agent: key, status: "cancelled" };
 
@@ -594,6 +600,10 @@ export function createHost({ sdk, emit }) {
   /** @param {any} command */
   async function handle(command) {
     switch (command.type) {
+      case "loginChatGPT":
+        return loginChatGPT(emit);
+      case "logoutChatGPT":
+        return logoutChatGPT(emit);
       case "send":
         return send(command);
       case "cancel":

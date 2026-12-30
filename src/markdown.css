@@ -1,0 +1,130 @@
+/* Formatierte Antworten der Agenten. Farben und Codeblöcke kommen aus styles.css.
+   Größen in em, damit alles mit der Schrift und dem Zoom der App mitwächst. */
+
+/* .message behält Zeilenumbrüche. Zwischen Blöcken, Listenpunkten und Zellen wären das leere Zeilen. */
+.answer {
+  white-space: normal;
+}
+
+.answer .text {
+  white-space: pre-wrap;
+}
+
+.answer :is(h3, h4, h5, h6, ul, ol, blockquote, hr) {
+  margin: 0;
+}
+
+/* Überschriften */
+
+.answer :is(h3, h4, h5, h6) {
+  font-size: 1em;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.answer h3 {
+  font-size: 1.2em;
+}
+
+.answer h4 {
+  font-size: 1.1em;
+}
+
+.answer h6 {
+  color: var(--muted);
+}
+
+/* Eine Überschrift gehört zu dem, was folgt. */
+.answer > * + :is(h3, h4, h5, h6) {
+  margin-top: 0.4em;
+}
+
+/* Listen und Zitate */
+
+.answer ul {
+  padding-inline-start: 1.5em;
+}
+
+.answer ol {
+  padding-inline-start: calc(var(--digits, 1) * 1ch + 1.2em);
+}
+
+.answer li::marker {
+  color: var(--muted);
+}
+
+.answer li + li {
+  margin-top: 0.25em;
+}
+
+.answer :is(li, blockquote) > * + * {
+  margin-top: 0.5em;
+}
+
+.answer li > :is(ul, ol) {
+  margin-top: 0.25em;
+}
+
+.answer blockquote {
+  padding-inline-start: 0.9em;
+  border-inline-start: 3px solid var(--border);
+  color: var(--muted);
+}
+
+.answer hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* Tabellen. Der Rahmen ist höchstens so breit wie der Verlauf und scrollt seitlich. */
+
+.table-frame {
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.table-frame:focus-visible {
+  outline-offset: -2px;
+}
+
+.table-frame table {
+  border-collapse: collapse;
+  font-size: 0.93em;
+}
+
+/* Ohne eigene Regel bräche der Verlauf Wörter mitten im Wort um, statt die Tabelle scrollen zu lassen. */
+.table-frame :is(th, td) {
+  min-width: 4em;
+  max-width: 28em;
+  padding: 0.4em 0.75em;
+  overflow-wrap: break-word;
+  text-align: start;
+  vertical-align: top;
+}
+
+.table-frame th {
+  background: var(--code-bg);
+  font-weight: 600;
+}
+
+.table-frame :is(th, td) + :is(th, td) {
+  border-inline-start: 1px solid var(--border);
+}
+
+.table-frame tbody tr {
+  border-top: 1px solid var(--border);
+}
+
+/* Code im Text sieht überall gleich aus, auch in Überschriften, Listen und Zellen. */
+.answer :not(pre) > code {
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--code-bg);
+}

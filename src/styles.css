@@ -36,6 +36,8 @@
   --shadow-overlay: 0 8px 32px rgb(0 0 0 / 28%);
 
   --topbar-height: 52px;
+  /* Höhe der Knöpfe und Felder in Kopfzeile, Seitenleiste und Eingabe. */
+  --control: 34px;
   --column: 760px;
   --mono: "Cascadia Code", Consolas, ui-monospace, monospace;
 
@@ -121,6 +123,10 @@ button {
 
 button:hover:not(:disabled) {
   background: var(--hover);
+}
+
+button:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 7%, var(--hover));
 }
 
 button:disabled,
@@ -255,15 +261,39 @@ textarea:where(:not(.xterm-helper-textarea)) {
   gap: 6px;
 }
 
+.new-chat button {
+  height: var(--control);
+}
+
 #new-chat {
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  font-weight: 600;
 }
 
 #split-button {
   flex: none;
-  padding-inline: 9px;
+  width: var(--control);
+  padding: 0;
+}
+
+.chat-search {
+  flex: none;
+  height: var(--control);
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+
+.chat-none {
+  flex: none;
+  margin: 0;
+  padding-inline: 8px;
+  overflow-wrap: anywhere;
+}
+
+.chat-none:empty {
+  display: none;
 }
 
 #chat-list {
@@ -271,9 +301,10 @@ textarea:where(:not(.xterm-helper-textarea)) {
   min-height: 0;
   /* Platz für den Fokusrahmen, den die Liste sonst abschneidet. */
   margin: 0 -4px;
-  padding: 4px;
+  padding: 0 4px 4px;
   overflow-y: auto;
   list-style: none;
+  scrollbar-width: thin;
 }
 
 #chat-list:empty::before {
@@ -283,33 +314,51 @@ textarea:where(:not(.xterm-helper-textarea)) {
   font-size: 13px;
 }
 
-#chat-list li {
+/* Hier gibt es Chats, nur passt keiner zur Suche. Das steht schon darüber. */
+.chat-none:not(:empty) + #chat-list::before {
+  content: none;
+}
+
+.chat-group h2 {
+  margin: 0;
+  padding: 12px 12px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.chat-group:first-child h2 {
+  padding-top: 4px;
+}
+
+.chat-item {
+  --row: var(--surface);
   position: relative;
-  display: flex;
-  align-items: center;
   margin-bottom: 2px;
   border-radius: var(--radius);
+  background: var(--row);
 }
 
-#chat-list li:hover {
-  background: var(--hover);
+.chat-item:hover {
+  --row: var(--hover);
 }
 
-#chat-list li.active {
-  background: var(--blue-soft);
+.chat-item.active {
+  --row: var(--blue-soft);
 }
 
 /* Rot ist der aktive Chat, grau sind die Chats, die daneben offen sind. */
-#chat-list li.visible::before {
+.chat-item.visible::before {
   content: "";
   position: absolute;
-  inset: 8px auto 8px 0;
+  inset: 9px auto 9px 0;
   width: 3px;
   border-radius: 3px;
   background: var(--handle);
 }
 
-#chat-list li.active::before {
+.chat-item.active::before {
   background: var(--accent-text);
 }
 
@@ -319,10 +368,11 @@ textarea:where(:not(.xterm-helper-textarea)) {
 }
 
 .chat-open {
-  flex: 1;
-  min-width: 0;
+  width: 100%;
   display: block;
-  padding: 6px 4px 6px 12px;
+  padding: 6px 10px 6px 12px;
+  font-size: 14px;
+  line-height: 20px;
   text-align: left;
 }
 
@@ -331,6 +381,39 @@ textarea:where(:not(.xterm-helper-textarea)) {
   margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.chat-open .chat-meta {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.chat-place {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Liegt genau auf dem Titel, deshalb verschiebt sich beim Umbenennen nichts. */
+.chat-rename {
+  position: absolute;
+  top: 3px;
+  left: 6px;
+  width: calc(100% - 12px);
+  height: 26px;
+  padding: 0 5px;
+  border-radius: var(--radius-small);
+  font-size: 14px;
+}
+
+.renaming .chat-actions {
+  visibility: hidden;
 }
 
 .active .chat-title {
@@ -352,39 +435,45 @@ textarea:where(:not(.xterm-helper-textarea)) {
   animation: pulse 1s ease-in-out infinite alternate;
 }
 
-.chat-beside,
-.chat-delete {
-  padding: 4px 8px;
-  color: var(--muted);
+/* Die Knöpfe liegen über dem Ende der Zeile und nehmen dem Titel sonst keinen Platz weg. */
+.chat-actions {
+  position: absolute;
+  inset: 0 4px 0 auto;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius);
+  background: var(--row);
   opacity: 0;
 }
 
-.chat-beside {
-  padding-inline: 4px;
-}
-
-.chat-beside:disabled {
-  opacity: 0;
-}
-
-.chat-delete:disabled {
-  visibility: hidden;
-}
-
-li:hover :is(.chat-beside:enabled, .chat-delete),
-.chat-open:focus-visible ~ :is(.chat-beside:enabled, .chat-delete),
-.chat-beside:focus-visible,
-.chat-delete:focus-visible,
-.chat-delete[data-confirm] {
+.chat-item:hover .chat-actions,
+.chat-open:focus-visible ~ .chat-actions,
+.chat-actions:has(:focus-visible, [data-confirm]) {
   opacity: 1;
 }
 
-li:hover .chat-beside:disabled {
-  opacity: 0.4;
+#chat-list .chat-actions button {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: var(--radius-small);
+  color: var(--muted);
+}
+
+#chat-list .chat-actions button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
+}
+
+.chat-delete:disabled {
+  display: none;
+}
+
+#chat-list .chat-actions .chat-delete:is(:hover, [data-confirm]) {
+  color: var(--danger);
 }
 
 .chat-delete[data-confirm] {
-  color: var(--danger);
   font-size: 13px;
 }
 
@@ -424,12 +513,13 @@ li:hover .chat-beside:disabled {
 .topbar button {
   position: relative;
   flex: none;
-  padding-inline: 9px;
+  height: var(--control);
+  padding: 0 9px;
 }
 
 .topbar button[aria-pressed="true"],
 #key-button[aria-expanded="true"] {
-  border-color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent-text) 40%, transparent);
   background: var(--accent-soft);
   color: var(--accent-text);
 }
@@ -944,6 +1034,7 @@ code {
 .composer-bar > button {
   flex: none;
   min-width: 84px;
+  height: var(--control);
 }
 
 .agents {
@@ -1290,6 +1381,70 @@ code {
 
   textarea:where(:not(.xterm-helper-textarea)) {
     max-height: 15vh;
+  }
+}
+
+/* Bei starkem Zoom bleiben auch in einem großen Fenster nur wenige Pixel. */
+@media (max-height: 480px) {
+  :root {
+    --topbar-height: 44px;
+    --control: 30px;
+  }
+
+  #sidebar {
+    gap: 6px;
+    padding-bottom: 6px;
+  }
+
+  .brand {
+    margin-bottom: -6px;
+  }
+
+  .composer,
+  .pane:not(:only-child) .composer {
+    padding-bottom: 8px;
+  }
+}
+
+/* Für die Chatliste neben dem Chat fehlt der Platz, sie liegt darüber und lässt sich wegklappen. */
+@media (max-width: 500px) {
+  .workspace {
+    min-width: 0;
+  }
+
+  #sidebar {
+    position: fixed;
+    inset: var(--topbar-height) auto 0 0;
+    z-index: 20;
+    width: clamp(150px, var(--size, 200px), 80vw);
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    box-shadow: var(--shadow-overlay);
+  }
+
+  .brand {
+    display: none;
+  }
+
+  .topbar {
+    padding-inline: 6px;
+    gap: 2px;
+  }
+
+  .topbar button {
+    padding-inline: 6px;
+  }
+}
+
+/* Ein Chat bleibt immer zu sehen. Was dann nicht mehr passt, ist durch Scrollen erreichbar. */
+@media (max-height: 300px) {
+  #sidebar {
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+
+  #chat-list {
+    min-height: 76px;
   }
 }
 

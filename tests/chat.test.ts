@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  DEFAULT_MODEL,
   MAX_AGENTS,
   MAX_PANES,
   addAgent,
@@ -173,6 +174,36 @@ test("vergibt fortlaufende Agenten bis zur Obergrenze", () => {
   assert.deepEqual(addAgent(agents).map(({ id }) => id), ["a1", "a3", "a4"]);
   for (let i = 0; i < 10; i++) agents = addAgent(agents);
   assert.equal(agents.length, MAX_AGENTS);
+});
+
+test("ein neuer Chat übernimmt Modelle und Reihenfolge, zählt die Agenten aber ab a1", () => {
+  const model = (id: string) => ({ id, name: id.toUpperCase(), params: [{ id: "effort", value: "high" }] });
+  const from = {
+    projectPath: "C:\\Uhr",
+    projectName: "Uhr",
+    agents: [
+      { id: "a8", model: model("x") },
+      { id: "a9", model: model("y") },
+    ],
+  };
+  const before = structuredClone(from);
+  const chat = newChat(from);
+  assert.deepEqual(chat.agents, [
+    { id: "a1", model: model("x") },
+    { id: "a2", model: model("y") },
+  ]);
+  assert.equal(chat.projectPath, from.projectPath);
+  assert.deepEqual(addAgent(chat.agents).at(-1), { id: "a3", model: model("y") });
+
+  // Die Modelle sind Kopien, Änderungen im neuen Chat erreichen den alten nicht.
+  chat.agents[0].model.params[0].value = "low";
+  assert.deepEqual(from, before);
+});
+
+test("ein neuer Chat ohne Vorgabe hat genau einen Agenten a1", () => {
+  const expected = [{ id: "a1", model: DEFAULT_MODEL }];
+  assert.deepEqual(newChat().agents, expected);
+  assert.deepEqual(newChat({ projectPath: "", projectName: "", agents: [] }).agents, expected);
 });
 
 test("ordnet gleichzeitige Ausgaben dem richtigen Agenten zu", () => {

@@ -58,6 +58,8 @@ Vor Änderungen, Löschen und Befehlen fragt die App. Zur Wahl stehen „Erlaube
 
 - **Enter** sendet den Chat, auch wenn der Fokus auf der Seite, im Verlauf oder auf einem angeklickten Knopf liegt. Wer einen Knopf mit Tab erreicht, löst ihn mit Enter wie gewohnt aus. Umschalt+Enter macht im Nachrichtenfeld eine neue Zeile. Tippt man außerhalb eines Feldes los, landet der Text im Nachrichtenfeld.
 - **Strg+Enter** committet, solange der Fokus im Git-Panel liegt. Im Feld für die Repository-Adresse verbindet es stattdessen. Gepusht wird nie automatisch.
+- **Strg+N** beginnt einen neuen Chat, **Strg+K** springt in die Chatsuche, **F2** benennt den Chat in der Liste um. Im Terminal gelten diese drei nicht.
+- **Strg+Plus**, **Strg+Minus** und **Strg+0** zoomen die ganze Oberfläche, auch im Terminal.
 
 Terminal, Dateien, Git und API-Schlüssel behalten ihre eigenen Tasten.
 
@@ -71,11 +73,11 @@ Bilder kommen per Strg+V, durch Hineinziehen oder über einen Knopf in die Nachr
 
 ## Gespeicherte Chats
 
-Jeder Chat ist eine JSON-Datei im App-Datenordner. Gespeichert wird laufend, auch während Agenten schreiben. Nach einem Neustart öffnen sich die Chats, die zuletzt zu sehen waren, und Agent 1 setzt seine Unterhaltung beim SDK fort. War ein Team mitten in der Arbeit, gilt der Plan als unterbrochen, und die bisherigen Ergebnisse lassen sich übernehmen.
+Die Chatliste ist durchsuchbar und nach Zeit gruppiert. Jeder Chat ist eine JSON-Datei im App-Datenordner. Gespeichert wird laufend, auch während Agenten schreiben. Nach einem Neustart öffnen sich die Chats, die zuletzt zu sehen waren, und Agent 1 setzt seine Unterhaltung beim SDK fort. War ein Team mitten in der Arbeit, gilt der Plan als unterbrochen, und die bisherigen Ergebnisse lassen sich übernehmen.
 
 ## Git-Panel
 
-Der Knopf „Git“ öffnet rechts ein Panel mit Änderungen, Commit, Push und Verlauf. Es funktioniert mit GitHub, GitLab und jedem anderen Git-Server (Remote `origin`). Die Anmeldung übernimmt der Git Credential Manager, codlero speichert keine Zugangsdaten und lehnt Adressen mit eingebettetem Token ab. Es wird nie mit `--force` gepusht. Solange Agenten im Projekt arbeiten, sind Commit und Push gesperrt.
+Der Knopf „Git“ öffnet rechts ein Panel mit Änderungen, Commit, Push und Verlauf. Es funktioniert mit GitHub, GitLab und jedem anderen Git-Server (Remote `origin`). Die Anmeldung übernimmt der Git Credential Manager, codlero speichert keine Zugangsdaten und lehnt Adressen mit eingebettetem Token ab. Es wird nie mit `--force` gepusht. Solange Agenten im Projekt arbeiten, sind Commit und Push gesperrt. Beim Auffrischen bleiben Fokus und Scrollposition erhalten. Eine getippte Commit-Nachricht merkt sich das Panel je Projekt bis zum erfolgreichen Commit, aber nicht über einen Neustart hinweg.
 
 ## Dateien
 
@@ -90,6 +92,12 @@ Auf Wunsch lesen Agenten die Ausgabe, zum Beispiel nach „lies das Terminal“.
 ## Aussehen und Größen
 
 Die Oberfläche lässt sich zwischen hell und dunkel umschalten, beim ersten Start ist sie hell. Im hellen Modus ist Weiß die Hauptfarbe, Rot die zweite (Hauptknöpfe, aktive Bereiche), Blau bleibt dezent (Fokus, Links, Auswahl, laufende Arbeit). Chatliste, Terminal, Dateien, Ordnerbaum und Git lassen sich an ihrer Kante größer und kleiner ziehen, mit der Tastatur per Pfeiltasten. Ein Doppelklick auf den Griff setzt die Größe zurück. Die Größen bleiben gespeichert. Hintergrundbild und App-Symbol sind in Weiß, Rot und Blau gehalten.
+
+## Zoom
+
+Die ganze Oberfläche lässt sich in festen Stufen von 50 bis 200 % zoomen: mit den Tasten, mit Strg+Mausrad oder mit den Knöpfen unten in der Seitenleiste. Ein Klick auf den Prozentwert setzt auf 100 % zurück. Beim Zoomen erscheint der Wert kurz oben in der Mitte. Er bleibt auch nach einem Neustart erhalten.
+
+Gezoomt wird der WebView selbst (`setZoom`) und nicht über CSS, sonst rechnet das Terminal die Mausposition falsch. Der eingebaute Zoom von WebView2 bleibt aus.
 
 ## Sicherheit
 

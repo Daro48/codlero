@@ -1,7 +1,16 @@
 /// <reference types="vite/client" />
 import { invoke } from "@tauri-apps/api/core";
 import "./images.css";
-import { MAX_IMAGE_BYTES, imageTypeOf, newId, pickImages, shrunkSize } from "./chat.ts";
+import {
+  MAX_IMAGE_BYTES,
+  exceeds,
+  imageTypeOf,
+  newId,
+  nextImage,
+  pickImages,
+  scrollToKeep,
+  shrunkSize,
+} from "./chat.ts";
 import type { ImageRef } from "./types.ts";
 import { button, make } from "./view.ts";
 
@@ -58,42 +67,153 @@ export async function saveImages(chatId: string, images: NewImage[]) {
 
 // --- Anzeige ---
 
-/** Zeigt ein Bild groß. Ein Klick irgendwohin oder Escape schließt es wieder. */
-function showLarge(url: string, label: string) {
-  const dialog = make("dialog", "image-dialog");
-  dialog.setAttribute("aria-label", label);
-  const close = make("button", "image-close", "×");
-  close.type = "button";
-  close.title = "Schließen (Escape)";
-  close.setAttribute("aria-label", "Bild schließen");
-  const image = make("img");
-  image.src = url;
-  image.alt = label;
-  dialog.append(image, close);
+type Slide = { url: string; label: string };
 
-  // Escape soll nur das Bild schließen und nicht auch noch den Bereich dahinter.
+/** Bilder, zwischen denen man groß blättern kann. `null` steht für eins, das noch lädt oder fehlt. */
+type Album = {
+  slides: (Slide | null)[];
+  /** Ist gesetzt, solange die große Ansicht offen ist, und zeigt ihr nachgeladene Bilder an. */
+  changed?: () => void;
+};
+
+/** Ab so vielen Pixeln gilt eine Bewegung mit gedrückter Maus als Ziehen und nicht mehr als Klick. */
+const DRAG_START = 4;
+
+/**
+ * Zeigt ein Bild groß. Ein Klick darauf wechselt zwischen eingepasst und Originalgröße, ein Klick daneben
+ * oder Escape schließt die Ansicht. Danach bekommt `opener` den Fokus zurück.
+ */
+function showLarge(album: Album, start: number, opener: HTMLElement) {
+  let current = start;
+  const dialog = make("dialog", "image-dialog");
+  const stage = make("div", "image-stage");
+  const image = make("img");
+  image.draggable = false;
+  stage.append(image);
+
+  const control = (text: string, className: string, label: string, key: string, onClick: () => void) => {
+    const node = button(text, `image-control ${className}`, onClick);
+    node.title = `${label} (${key})`;
+    node.setAttribute("aria-label", label);
+    return node;
+  };
+  const close = control("×", "image-close", "Bild schließen", "Escape", () => finish());
+  close.autofocus = true;
+  const previous = control("‹", "image-previous", "Vorheriges Bild", "Pfeil links", () => browse(-1));
+  const next = control("›", "image-next", "Nächstes Bild", "Pfeil rechts", () => browse(1));
+  const count = make("div", "image-count");
+  // Vorleseprogramme sagen damit beim Blättern an, welches Bild zu sehen ist.
+  count.setAttribute("role", "status");
+  dialog.append(stage, close, previous, next, count);
+
+  const canBrowse = () => album.slides.filter(Boolean).length > 1;
+
+  function updateBrowsing() {
+    for (const node of [previous, next, count]) node.hidden = !canBrowse();
+    count.textContent = `${current + 1} von ${album.slides.length}`;
+  }
+
+  /** Prüft, ob es etwas umzuschalten gibt. Das ändert sich mit dem Bild, dem Fenster und dem Zoom der App. */
+  function updateSize() {
+    const natural = { width: image.naturalWidth, height: image.naturalHeight };
+    const larger = exceeds(natural, { width: stage.offsetWidth, height: stage.offsetHeight });
+    dialog.classList.toggle("image-zoomable", larger);
+    if (!larger) dialog.classList.remove("image-original");
+  }
+
+  function show(index: number) {
+    const slide = album.slides[index];
+    if (!slide) return;
+    current = index;
+    dialog.classList.remove("image-original");
+    dialog.setAttribute("aria-label", slide.label);
+    image.src = slide.url;
+    image.alt = slide.label;
+    updateBrowsing();
+  }
+
+  function browse(step: 1 | -1) {
+    const index = nextImage(album.slides.map(Boolean), current, step);
+    if (index !== current) show(index);
+  }
+
+  function toggleSize(point: { x: number; y: number }) {
+    if (!dialog.classList.contains("image-zoomable")) return;
+    const before = image.getBoundingClientRect();
+    dialog.classList.toggle("image-original");
+    const { x, y } = scrollToKeep(point, before, image.getBoundingClientRect());
+    stage.scrollBy(x, y);
+  }
+
+  /** Wo die Maus zuletzt gedrückt wurde. `null` heißt, auf einem Knopf oder mit einer anderen Taste. */
+  let press: { x: number; y: number; left: number; top: number; pans: boolean; moved: boolean } | null = null;
+
+  dialog.addEventListener("pointerdown", (event) => {
+    const { target, clientX: x, clientY: y } = event;
+    const onImage = target === image;
+    press = null;
+    if (event.button !== 0 || (!onImage && target !== stage && target !== dialog)) return;
+    // Mit dem Finger verschiebt der Browser den Ausschnitt selbst.
+    const pans = onImage && event.pointerType !== "touch";
+    press = { x, y, left: stage.scrollLeft, top: stage.scrollTop, pans, moved: false };
+  });
+  dialog.addEventListener("pointermove", (event) => {
+    if (!press || !(event.buttons & 1)) return;
+    const x = event.clientX - press.x;
+    const y = event.clientY - press.y;
+    if (!press.moved && Math.hypot(x, y) < DRAG_START) return;
+    // So geht das Ziehen auch weiter, wenn die Maus das Bild oder das Fenster verlässt.
+    if (!press.moved && press.pans) image.setPointerCapture(event.pointerId);
+    press.moved = true;
+    if (press.pans) stage.scrollTo(press.left - x, press.top - y);
+  });
+  dialog.addEventListener("click", (event) => {
+    // Nach dem Ziehen kommt auch noch ein Klick, der nichts auslösen soll.
+    if (!press || press.moved) return;
+    if (event.target === image) toggleSize({ x: event.clientX, y: event.clientY });
+    else if (event.target === stage || event.target === dialog) finish();
+  });
+
   const onKey = (event: KeyboardEvent) => {
+    const plain = !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey;
+    const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : null;
+    if (step && plain && canBrowse()) {
+      event.preventDefault();
+      event.stopPropagation();
+      browse(step);
+      return;
+    }
+    // Escape soll nur das Bild schließen und nicht auch noch den Bereich dahinter.
     if (event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
     finish();
   };
+  const resized = new ResizeObserver(updateSize);
   // Das Ereignis close kommt verzögert, bis dahin würde das nächste Escape noch hier landen.
   const finish = () => {
     window.removeEventListener("keydown", onKey, true);
+    dialog.removeEventListener("close", finish);
+    resized.disconnect();
+    album.changed = undefined;
     dialog.close();
     dialog.remove();
+    if (opener.isConnected) opener.focus();
   };
   window.addEventListener("keydown", onKey, true);
-  dialog.addEventListener("click", finish);
   dialog.addEventListener("close", finish);
+  image.addEventListener("load", updateSize);
+  resized.observe(stage);
+  album.changed = updateBrowsing;
+  show(start);
   document.body.append(dialog);
   dialog.showModal();
 }
 
-function thumbnail(url: string, label: string, onError?: () => void): HTMLElement {
-  const node = button("", "image-thumb", () => showLarge(url, label));
+function thumbnail(album: Album, index: number, { url, label }: Slide, onError?: () => void): HTMLElement {
+  const node = button("", "image-thumb", () => showLarge(album, index, node));
   node.title = "Groß anzeigen";
+  node.setAttribute("aria-label", `${label} groß anzeigen`);
   const image = make("img");
   image.src = url;
   image.alt = label;
@@ -106,11 +226,23 @@ function thumbnail(url: string, label: string, onError?: () => void): HTMLElemen
 /** Die Bilder einer gesendeten Nachricht. Sie haben eine feste Größe, damit beim Laden nichts springt. */
 export function imageGallery(chatId: string, images: ImageRef[]): HTMLElement {
   const root = make("div", "image-gallery");
+  const album: Album = { slides: images.map(() => null) };
   images.forEach(({ id }, index) => {
     const slot = make("div", "image-slot");
-    const missing = () => slot.replaceChildren(make("span", "image-missing", "Bild nicht gefunden"));
+    const put = (slide: Slide | null) => {
+      album.slides[index] = slide;
+      album.changed?.();
+    };
+    const missing = () => {
+      put(null);
+      slot.replaceChildren(make("span", "image-missing", "Bild nicht gefunden"));
+    };
     invoke<NewImage>("load_image", { chatId, id }).then(
-      (image) => slot.replaceChildren(thumbnail(urlOf(image), `Bild ${index + 1} von ${images.length}`, missing)),
+      (image) => {
+        const slide = { url: urlOf(image), label: `Bild ${index + 1} von ${images.length}` };
+        put(slide);
+        slot.replaceChildren(thumbnail(album, index, slide, missing));
+      },
       (err) => {
         console.error(err);
         missing();
@@ -180,8 +312,10 @@ export function createImageInput(parts: Parts, context: { chatId: () => string }
   /** Zeichnet die Vorschau des offenen Chats. */
   function refresh() {
     const draft = currentDraft();
+    const slides = draft.images.map((image, index) => ({ url: urlOf(image), label: `Bild ${index + 1}` }));
+    const album: Album = { slides };
     const items = draft.images.map((image, index) => {
-      const label = `Bild ${index + 1}`;
+      const { label } = slides[index];
       const remove = button("×", "image-remove", () => {
         draft.images = draft.images.filter((other) => other !== image);
         draft.hint = "";
@@ -191,7 +325,7 @@ export function createImageInput(parts: Parts, context: { chatId: () => string }
       remove.title = `${label} entfernen`;
       remove.setAttribute("aria-label", remove.title);
       const item = make("div", "image-slot");
-      item.append(thumbnail(urlOf(image), label), remove);
+      item.append(thumbnail(album, index, slides[index]), remove);
       return item;
     });
     for (let i = 0; i < draft.loading; i++) items.push(make("div", "image-slot image-loading", "Lädt …"));

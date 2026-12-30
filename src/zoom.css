@@ -1,0 +1,70 @@
+/* Knöpfe unten in der Seitenleiste */
+
+.zoom {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.zoom button {
+  min-width: 30px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: var(--radius-small);
+}
+
+.zoom button:hover:not([aria-disabled="true"]) {
+  color: var(--text);
+}
+
+.zoom button[aria-disabled="true"] {
+  background: none;
+  opacity: 0.5;
+  cursor: default;
+}
+
+#zoom-out,
+#zoom-in {
+  font-size: 16px;
+}
+
+/* Feste Breite, damit die Knöpfe daneben beim Zoomen nicht wandern. */
+#zoom-reset {
+  width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Kurze Anzeige beim Zoomen. Unsichtbar bleibt sie im Dokument, sonst lesen Screenreader sie nicht vor. */
+
+.zoom-note {
+  display: block;
+  position: fixed;
+  inset: calc(var(--topbar-height) + 12px) auto auto 50%;
+  z-index: 30;
+  margin: 0;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-overlay);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  translate: -50%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.zoom-note-visible {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .zoom-note {
+    transition: opacity 150ms;
+  }
+}

@@ -7,7 +7,14 @@ import {
   keepActive,
   keyAction,
   languageFor,
-  lineNumbers,
+  languageName,
+  formatLines,
+  formatSize,
+  lineAt,
+  lineStarts,
+  splitColored,
+  splitLines,
+  widestLine,
   parentOf,
   visibleRows,
 } from "../src/files-tree.ts";
@@ -77,9 +84,43 @@ test("erkennt Sprache und große Ordner", () => {
 });
 
 test("zählt die Zeilen wie ein Editor", () => {
-  assert.equal(lineNumbers("a"), "1");
-  assert.equal(lineNumbers("a\nb\n"), "1\n2");
-  assert.equal(lineNumbers("a\n\n"), "1\n2");
+  assert.deepEqual(splitLines("a"), ["a"]);
+  assert.deepEqual(splitLines("a\nb\n"), ["a\n", "b\n"]);
+  assert.deepEqual(splitLines("a\n\n"), ["a\n", "\n"]);
+  const lines = splitLines("😀\n\nx\tab");
+  const starts = lineStarts(lines);
+  assert.deepEqual(starts, [0, 3, 4]);
+  assert.deepEqual([2, 3, 4, 8].map((pos) => lineAt(starts, pos)), [0, 1, 2, 2]);
+  assert.equal(widestLine(lines), 6);
+  assert.equal(formatLines(1), "1 Zeile");
+  assert.equal(formatLines(12345), "12.345 Zeilen");
+});
+
+test("erhält verschachtelte Syntaxfarben und maskierten Text über Zeilengrenzen", () => {
+  const open = '<span class="hljs-string"><span class="hljs-subst">';
+  const close = "</span></span>";
+  assert.deepEqual(splitColored(open + "&lt;\nx" + close + "\n"), [
+    open + "&lt;" + close + "\n",
+    open + "x" + close + "\n",
+  ]);
+});
+
+test("formatiert Größen mit deutschem Dezimaltrennzeichen", () => {
+  assert.equal(formatSize(0), "0 Byte");
+  assert.equal(formatSize(1023), "1023 Byte");
+  assert.equal(formatSize(1024), "1 KB");
+  assert.equal(formatSize(1536), "1,5 KB");
+  assert.equal(formatSize(1024 ** 2 - 1), "1 MB");
+  assert.equal(formatSize(1024 ** 2), "1 MB");
+});
+
+test("zeigt lesbare Sprachnamen unabhängig von der Syntaxfarbe", () => {
+  assert.equal(languageName("src/index.TSX"), "TypeScript (JSX)");
+  assert.equal(languageName("a.b/index.htm"), "HTML");
+  assert.equal(languageName(".env.local"), "Umgebungsvariablen");
+  assert.equal(languageName("src/Cargo.lock"), "TOML");
+  assert.equal(languageName("a.b/LICENSE"), "");
+  assert.equal(languageName("a.constructor"), "CONSTRUCTOR-Datei");
 });
 
 test("fasst überlappende Aufrufe zusammen", async () => {

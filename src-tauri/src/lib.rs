@@ -230,6 +230,16 @@ struct SendRequest {
 }
 
 #[tauri::command]
+async fn logout_chatgpt(sidecar: State<'_, Sidecar>) -> Result<(), String> {
+    sidecar.send(&json!({ "type": "logoutChatGPT" })).await
+}
+
+#[tauri::command]
+async fn login_chatgpt(sidecar: State<'_, Sidecar>) -> Result<(), String> {
+    sidecar.send(&json!({ "type": "loginChatGPT" })).await
+}
+
+#[tauri::command]
 async fn send_message(
     app: AppHandle,
     sidecar: State<'_, Sidecar>,
@@ -264,7 +274,7 @@ async fn send_message(
             "project": project,
             "title": request.title,
             "task": request.task,
-            "apiKey": load_key()?,
+            "apiKey": if request.model["id"] == "openai:codex" { String::new() } else { load_key()? },
             "model": request.model,
             "text": request.text,
             "images": images,
@@ -332,6 +342,8 @@ pub fn run() {
             prepare_team,
             finish_team,
             send_message,
+            login_chatgpt,
+            logout_chatgpt,
             cancel_agent,
             answer_agent,
             cli::take_project_to_open,

@@ -1,6 +1,9 @@
+/// <reference types="vite/client" />
+import { openUrl } from "@tauri-apps/plugin-opener";
+import "./markdown.css";
 import { agentName, withoutPlan } from "./plan.ts";
 import type { Chat, Entry, ImageRef, PlanEntry } from "./types.ts";
-import { type Block, splitBlocks, splitInline } from "./ui-code.ts";
+import { type Block, type Inline, splitBlocks, splitInline } from "./ui-code.ts";
 
 export type PlanActions = {
   start: (plan: PlanEntry) => void;
@@ -33,10 +36,38 @@ export function button(label: string, className: string, onClick: () => void): H
   return node;
 }
 
-// --- Antworten mit Code ---
+// --- Antworten als Markdown ---
 
-/** Was in einer Antwort gerade gezeichnet ist, damit beim Schreiben nur Neues neu entsteht. */
-const drawn = new WeakMap<HTMLElement, Block[]>();
+/** Was in einem Knoten gerade gezeichnet ist, damit beim Schreiben nur Neues neu entsteht. */
+const drawn = new WeakMap<Element, unknown[]>();
+
+/**
+ * Gleicht die Kinder eines Knotens mit einer Liste ab. Was gleich geblieben ist, bleibt stehen,
+ * damit Auswahl und Kopieren-Knopf erhalten bleiben.
+ */
+function sync<T>(
+  root: Element,
+  items: T[],
+  build: (item: T) => HTMLElement,
+  fill: (node: HTMLElement, item: T) => void,
+  fits: (old: T, item: T) => boolean = () => true,
+) {
+  const before = (drawn.get(root) ?? []) as T[];
+  items.forEach((item, index) => {
+    const old = before[index];
+    if (old && JSON.stringify(old) === JSON.stringify(item)) return;
+    let node = root.children[index] as HTMLElement | undefined;
+    if (!node || !old || !fits(old, item)) {
+      const fresh = build(item);
+      if (node) node.replaceWith(fresh);
+      else root.append(fresh);
+      node = fresh;
+    }
+    fill(node, item);
+  });
+  while (root.children.length > items.length) root.lastElementChild!.remove();
+  drawn.set(root, items);
+}
 
 function codeBlock(): HTMLElement {
   const node = make("div", "code");
@@ -60,33 +91,127 @@ function codeBlock(): HTMLElement {
   return node;
 }
 
-function fillBlock(node: HTMLElement, block: Block) {
-  if (block.kind === "code") {
-    node.querySelector(".code-language")!.textContent = block.language || "Code";
-    node.querySelector("code")!.textContent = block.text;
-  } else {
-    node.replaceChildren(...splitInline(block.text).map(({ code, text }) => (code ? make("code", "", text) : text)));
+/** Der Rahmen scrollt seitlich. Mit dem Fokus darauf geht das auch mit den Pfeiltasten. */
+function tableFrame(): HTMLElement {
+  const frame = make("div", "table-frame");
+  frame.tabIndex = 0;
+  frame.setAttribute("role", "group");
+  frame.setAttribute("aria-label", "Tabelle");
+  const table = make("table");
+  table.append(make("thead"), make("tbody"));
+  frame.append(table);
+  return frame;
+}
+
+/** Ein Link würde die App von ihrer Seite wegführen, deshalb öffnet ihn der Browser des Systems. */
+function link(url: string, parts: Inline[]): HTMLElement {
+  const node = make("a", "link");
+  node.href = url;
+  node.title = url;
+  node.append(...inlineNodes(parts));
+  const follow = (event: MouseEvent) => {
+    event.preventDefault();
+    // Die rechte Maustaste meldet sich ebenfalls als auxclick.
+    if (event.button < 2) openUrl(url).catch((err) => console.error(err));
+  };
+  node.addEventListener("click", follow);
+  node.addEventListener("auxclick", follow);
+  return node;
+}
+
+function inlineNodes(parts: Inline[]): (Node | string)[] {
+  return parts.map((part) => {
+    if (part.kind === "text") return part.text;
+    if (part.kind === "code") return make("code", "", part.text);
+    if (part.kind === "link") return link(part.url, part.parts);
+    const node = make(part.kind);
+    node.append(...inlineNodes(part.parts));
+    return node;
+  });
+}
+
+const fillInline = (node: HTMLElement, text: string) => node.replaceChildren(...inlineNodes(splitInline(text)));
+
+/** Überschriften im Chat bleiben unter denen der App, deshalb beginnen sie bei h3. */
+const headingTag = (level: number) => `h${Math.min(level + 2, 6)}` as "h3" | "h4" | "h5" | "h6";
+
+function buildBlock(block: Block): HTMLElement {
+  switch (block.kind) {
+    case "text":
+      return make("div", "text");
+    case "code":
+      return codeBlock();
+    case "heading":
+      return make(headingTag(block.level));
+    case "list":
+      return make(block.ordered ? "ol" : "ul");
+    case "quote":
+      return make("blockquote");
+    case "rule":
+      return make("hr");
+    case "table":
+      return tableFrame();
   }
 }
 
-/** Zeichnet eine Antwort. Fertige Blöcke bleiben stehen, damit Auswahl und Kopieren-Knopf erhalten bleiben. */
-function renderAnswer(root: HTMLElement, text: string) {
-  const before = drawn.get(root) ?? [];
-  const blocks = splitBlocks(text);
-  blocks.forEach((block, index) => {
-    const old = before[index];
-    if (old && JSON.stringify(old) === JSON.stringify(block)) return;
-    let node = root.children[index] as HTMLElement | undefined;
-    if (!node || old?.kind !== block.kind) {
-      const fresh = block.kind === "code" ? codeBlock() : make("div", "text");
-      if (node) node.replaceWith(fresh);
-      else root.append(fresh);
-      node = fresh;
+/** Ob ein gezeichneter Block weiterverwendet werden kann, wenn sich nur sein Inhalt ändert. */
+function sameShape(old: Block, block: Block): boolean {
+  if (old.kind === "heading" && block.kind === "heading") return old.level === block.level;
+  if (old.kind === "list" && block.kind === "list") return old.ordered === block.ordered;
+  return old.kind === block.kind;
+}
+
+function fillBlock(node: HTMLElement, block: Block) {
+  switch (block.kind) {
+    case "text":
+    case "heading":
+      fillInline(node, block.text);
+      break;
+    case "code":
+      node.querySelector(".code-language")!.textContent = block.language || "Code";
+      node.querySelector("code")!.textContent = block.text;
+      break;
+    case "list":
+      if (node instanceof HTMLOListElement) {
+        node.start = block.start;
+        // Lange Nummern brauchen mehr Platz am Rand.
+        node.style.setProperty("--digits", String(String(block.start + block.items.length - 1).length));
+      }
+      sync(node, block.items, () => make("li"), renderBlocks);
+      break;
+    case "quote":
+      renderBlocks(node, block.blocks);
+      break;
+    case "table": {
+      const fillRow = (row: HTMLElement, cells: string[]) =>
+        row.replaceChildren(
+          ...cells.map((text, index) => {
+            const cell = make(row.parentElement!.tagName === "THEAD" ? "th" : "td");
+            cell.style.textAlign = block.align[index];
+            fillInline(cell, text);
+            return cell;
+          }),
+        );
+      // Beim Schreiben kann ein letzter Doppelpunkt die Ausrichtung noch ändern.
+      const head = node.querySelector("thead")!;
+      sync(head, [block.head], () => make("tr"), fillRow);
+      block.align.forEach((align, i) => {
+        const cell = head.rows[0].cells[i];
+        if (cell.style.textAlign !== align) cell.style.textAlign = align;
+      });
+      sync(node.querySelector("tbody")!, block.rows, () => make("tr"), fillRow);
+      break;
     }
-    fillBlock(node, block);
-  });
-  while (root.children.length > blocks.length) root.lastElementChild!.remove();
-  drawn.set(root, blocks);
+  }
+}
+
+function renderBlocks(root: HTMLElement, blocks: Block[]) {
+  sync(root, blocks, buildBlock, fillBlock, sameShape);
+}
+
+/** Zeichnet eine Antwort. Fertige Blöcke bleiben stehen, auch die in Listen und Zitaten. */
+function renderAnswer(root: HTMLElement, text: string) {
+  renderBlocks(root, splitBlocks(text));
 }
 
 // --- Einträge ---

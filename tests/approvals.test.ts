@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type ApprovalRequest, announcement, chatOf, describeRequest, diffLines, reveal } from "../src/approvals-text.ts";
+import {
+  type ApprovalRequest,
+  announcement,
+  changeLabel,
+  chatOf,
+  countChanges,
+  describeRequest,
+  diffLines,
+  fileOf,
+  isRisky,
+  rejection,
+  reveal,
+} from "../src/approvals-text.ts";
 
 const titleOf = (request: ApprovalRequest) => describeRequest(request).title;
 
@@ -80,6 +92,55 @@ test("nennt Grund und Kürzung nur, wenn es sie gibt", () => {
 test("macht versteckte Zeichen sichtbar und lässt normale in Ruhe", () => {
   assert.equal(reveal("echo a\u202eb\u200b\rc"), "echo a\\u202eb\\u200b\\u000dc");
   assert.equal(reveal("Grüße\t👩‍💻\r\nzweite Zeile"), "Grüße\t👩‍💻\nzweite Zeile");
+});
+
+test("zählt nur hinzugefügte und entfernte Zeilen", () => {
+  assert.deepEqual(countChanges(diffLines("- eins\nzwei\n\ndrei\n", true)), { added: 4, removed: 0 });
+  assert.deepEqual(countChanges(diffLines("  a\n- b\n+ c\n+ d\n...\n@@ -1 +1 @@\n  - e\n  + f", false)), {
+    added: 2,
+    removed: 1,
+  });
+  assert.deepEqual(countChanges(diffLines("  a\n...\n  b\n", false)), { added: 0, removed: 0 });
+  assert.deepEqual(countChanges([]), { added: 0, removed: 0 });
+});
+
+test("nennt den Umfang in Worten und bei Gekürztem nur als Mindestwert", () => {
+  assert.equal(changeLabel({ added: 12, removed: 1 }, false), "12 Zeilen hinzugefügt, 1 Zeile entfernt");
+  assert.equal(
+    changeLabel({ added: 1, removed: 0 }, true),
+    "mindestens 1 Zeile hinzugefügt, mindestens 0 Zeilen entfernt",
+  );
+});
+
+test("schickt beim Ablehnen nur einen Grund mit, wenn einer dasteht", () => {
+  assert.deepEqual(rejection("  Nimm pnpm. "), { decision: "reject", reason: "Nimm pnpm." });
+  assert.deepEqual(rejection(""), { decision: "reject" });
+  assert.deepEqual(rejection(" \t"), { decision: "reject" });
+});
+
+test("stuft Löschen, Unbekanntes und Unvollständiges als riskant ein", () => {
+  const risky: ApprovalRequest[] = [{ kind: "delete", path: "a.txt" }, { kind: "neu" }, { kind: "write", path: "a.txt" }];
+  for (const request of risky) assert.equal(isRisky(request), true, request.kind);
+  const usual: ApprovalRequest[] = [
+    { kind: "shell", command: "npm test" },
+    { kind: "write", path: "a.txt", diff: "" },
+    { kind: "read", path: "a.txt" },
+    { kind: "mcp", toolName: "merge" },
+  ];
+  for (const request of usual) assert.equal(isRisky(request), false, request.kind);
+});
+
+test("trennt den Dateinamen vom Ordner, ohne etwas wegzulassen", () => {
+  const parts = (path: string) => fileOf({ kind: "delete", path });
+  assert.deepEqual(parts("C:\\projekt/src\\a.ts"), { folder: "C:\\projekt/src\\", name: "a.ts" });
+  assert.deepEqual(parts("a.ts"), { folder: "", name: "a.ts" });
+  assert.deepEqual(parts("src/ordner/"), { folder: "src/", name: "ordner/" });
+  assert.deepEqual(parts("/"), { folder: "", name: "/" });
+  // Der Backslash der sichtbar gemachten Zeichen ist keine Ordnergrenze.
+  assert.deepEqual(parts("src/a\u202etxt.exe"), { folder: "src/", name: "a\\u202etxt.exe" });
+  assert.deepEqual(parts("s\u200brc/a\nb"), { folder: "s\\u200brc/", name: "a\nb" });
+  assert.equal(fileOf({ kind: "shell", command: "x", path: "a.ts" }), null);
+  assert.equal(fileOf({ kind: "read", path: 5 }), null);
 });
 
 test("sagt neue Anfragen kurz an", () => {

@@ -17,12 +17,13 @@ export const requestText = (text: string) =>
   "Der Nutzer hat nur Bilder ohne Text geschickt. Sieh sie dir an und erledige, was daraus hervorgeht. Ist unklar, was zu tun ist, frag nach und ändere nichts.";
 
 /** Der Auftrag an einen einzelnen Agenten. Er arbeitet direkt im Projektordner, den sich alle Chats teilen. */
-export function soloPrompt(goal: string, parallel: boolean): string {
+export function soloPrompt(goal: string, parallel: boolean, teamTools = true): string {
   const prompt = `${goal}
 
 ---
 
 Hinweis der App: ${NO_COMMIT}`;
+  if (!teamTools) return prompt;
   if (!parallel) {
     return `${prompt} Beginnen währenddessen weitere Chats im selben Ordner, melden es dir deine Werkzeuge. Sprich dich dann mit check_team, share_plan und send_message ab.`;
   }

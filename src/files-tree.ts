@@ -33,6 +33,89 @@ const FILE_NAMES: Record<string, string> = {
   rakefile: "ruby",
 };
 
+/** Namen für die Infozeile, nach Endung. */
+const SHOWN_LANGUAGES: Record<string, string> = {
+  ts: "TypeScript",
+  mts: "TypeScript",
+  cts: "TypeScript",
+  tsx: "TypeScript (JSX)",
+  js: "JavaScript",
+  mjs: "JavaScript",
+  cjs: "JavaScript",
+  jsx: "JavaScript (JSX)",
+  json: "JSON",
+  jsonl: "JSON Lines",
+  webmanifest: "JSON",
+  html: "HTML",
+  htm: "HTML",
+  xml: "XML",
+  svg: "SVG",
+  vue: "Vue",
+  svelte: "Svelte",
+  css: "CSS",
+  scss: "SCSS",
+  less: "Less",
+  md: "Markdown",
+  markdown: "Markdown",
+  rs: "Rust",
+  py: "Python",
+  go: "Go",
+  java: "Java",
+  kt: "Kotlin",
+  kts: "Kotlin",
+  swift: "Swift",
+  c: "C",
+  h: "C/C++-Header",
+  hh: "C++-Header",
+  hpp: "C++-Header",
+  cpp: "C++",
+  cc: "C++",
+  cxx: "C++",
+  ino: "Arduino",
+  cs: "C#",
+  php: "PHP",
+  rb: "Ruby",
+  lua: "Lua",
+  pl: "Perl",
+  r: "R",
+  sql: "SQL",
+  graphql: "GraphQL",
+  sh: "Shell",
+  bash: "Shell",
+  zsh: "Shell",
+  ps1: "PowerShell",
+  bat: "Batch",
+  cmd: "Batch",
+  yaml: "YAML",
+  yml: "YAML",
+  toml: "TOML",
+  ini: "INI",
+  conf: "Konfiguration",
+  cfg: "Konfiguration",
+  properties: "Konfiguration",
+  editorconfig: "Konfiguration",
+  npmrc: "Konfiguration",
+  gitignore: "Git-Ausschlussliste",
+  diff: "Diff",
+  patch: "Diff",
+  csv: "CSV",
+  txt: "Text",
+  log: "Protokoll",
+};
+
+const SHOWN_FILE_NAMES: Record<string, string> = {
+  makefile: "Makefile",
+  dockerfile: "Dockerfile",
+  "cargo.lock": "TOML",
+  gemfile: "Ruby",
+  rakefile: "Ruby",
+};
+
+const SIZE_UNITS = ["KB", "MB", "GB", "TB"];
+
+/** Wie `tab-size` in files.css. */
+const TAB_SIZE = 4;
+
 export const isHeavy = ({ name, isDir }: DirEntry) => isDir && HEAVY_FOLDERS.has(name.toLowerCase());
 
 export const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
@@ -90,20 +173,100 @@ export function keyAction(rows: Row[], active: string, key: string): KeyAction |
   }
 }
 
-/** Name der Sprache für highlight.js. Ob es sie dort gibt, prüft die Codeansicht. */
-export function languageFor(path: string): string {
-  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
-  if (name in FILE_NAMES) return FILE_NAMES[name];
-  if (name.startsWith(".env")) return "ini";
+const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+
+function endingOf(name: string): string {
   const dot = name.lastIndexOf(".");
-  const ending = dot < 0 ? "" : name.slice(dot + 1);
-  return LANGUAGES[ending] ?? ending;
+  return dot < 0 ? "" : name.slice(dot + 1);
 }
 
-/** Zeilennummern untereinander. Ein Umbruch am Ende beginnt keine neue Zeile. */
-export function lineNumbers(text: string): string {
-  const count = text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
-  return Array.from({ length: count }, (_, index) => index + 1).join("\n");
+/** Name der Sprache für highlight.js. Ob es sie dort gibt, prüft die Codeansicht. */
+export function languageFor(path: string): string {
+  const name = nameOf(path);
+  if (Object.hasOwn(FILE_NAMES, name)) return FILE_NAMES[name];
+  if (name.startsWith(".env")) return "ini";
+  const ending = endingOf(name);
+  return Object.hasOwn(LANGUAGES, ending) ? LANGUAGES[ending] : ending;
+}
+
+/** Name der Sprache zum Lesen. Leer, wenn der Dateiname nichts verrät. */
+export function languageName(path: string): string {
+  const name = nameOf(path);
+  if (Object.hasOwn(SHOWN_FILE_NAMES, name)) return SHOWN_FILE_NAMES[name];
+  if (name.startsWith(".env")) return "Umgebungsvariablen";
+  const ending = endingOf(name);
+  if (Object.hasOwn(SHOWN_LANGUAGES, ending)) return SHOWN_LANGUAGES[ending];
+  return ending ? `${ending.toUpperCase()}-Datei` : "";
+}
+
+/** Dateigröße zum Lesen, gerechnet mit 1024 wie die Grenze im Backend. */
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} Byte`;
+  let size = bytes / 1024;
+  let unit = 0;
+  // Gerundet wird vor dem Vergleich, sonst käme kurz vor der Grenze „1.024 KB“ heraus.
+  while (Math.round(size * 10) / 10 >= 1024 && unit < SIZE_UNITS.length - 1) {
+    size /= 1024;
+    unit++;
+  }
+  return `${size.toLocaleString("de-DE", { maximumFractionDigits: 1 })} ${SIZE_UNITS[unit]}`;
+}
+
+export const formatLines = (count: number) => (count === 1 ? "1 Zeile" : `${count.toLocaleString("de-DE")} Zeilen`);
+
+/** Zerlegt einen Text in Zeilen samt ihrem Umbruch. Ein Umbruch am Ende beginnt keine neue Zeile. */
+export const splitLines = (text: string): string[] => text.split(/(?<=\n)/);
+
+/**
+ * Zerlegt die Ausgabe von highlight.js genauso in Zeilen. Farben, die über einen Umbruch reichen,
+ * enden in der einen Zeile und beginnen in der nächsten wieder.
+ */
+export function splitColored(html: string): string[] {
+  const lines: string[] = [];
+  const open: string[] = [];
+  let line = "";
+  for (const [part] of html.matchAll(/<\/span>|<span[^>]*>|\n|[^<\n]+/g)) {
+    if (part === "\n") {
+      lines.push(`${line}${"</span>".repeat(open.length)}\n`);
+      line = open.join("");
+      continue;
+    }
+    if (part === "</span>") open.pop();
+    else if (part.startsWith("<")) open.push(part);
+    line += part;
+  }
+  if (!html.endsWith("\n")) lines.push(line);
+  return lines;
+}
+
+/** An welcher Stelle im Text jede Zeile beginnt. */
+export function lineStarts(lines: string[]): number[] {
+  let start = 0;
+  return lines.map((line) => (start += line.length) - line.length);
+}
+
+/** Die Zeile, in der eine Stelle liegt, gezählt ab 0. */
+export function lineAt(starts: number[], position: number): number {
+  let low = 0;
+  let high = starts.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (starts[middle] <= position) low = middle;
+    else high = middle - 1;
+  }
+  return low;
+}
+
+/** Breite der längsten Zeile in Zeichen. Ein Tabulator reicht bis zur nächsten Spalte. */
+export function widestLine(lines: string[]): number {
+  let widest = 0;
+  for (const line of lines) {
+    const [first, ...others] = line.replace("\n", "").split("\t");
+    let width = first.length;
+    for (const part of others) width += TAB_SIZE - (width % TAB_SIZE) + part.length;
+    widest = Math.max(widest, width);
+  }
+  return widest;
 }
 
 /** Fasst überlappende Aufrufe zusammen: Während einer Runde wird höchstens eine weitere vorgemerkt. */

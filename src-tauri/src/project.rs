@@ -15,7 +15,7 @@ pub struct Project {
 /// Agenten ändern Dateien ohne Rückfrage. Ganze Laufwerke und der Benutzerordner sind deshalb tabu.
 pub fn inspect(path: &Path, home: Option<PathBuf>) -> Result<Project, String> {
     if !path.is_absolute() || !path.is_dir() {
-        return Err("Diesen Ordner gibt es nicht.".into());
+        return Err(format!("Diesen Ordner gibt es nicht: {}", path.display()));
     }
     let real = path.canonicalize().map_err(|err| err.to_string())?;
     let is_home = home
@@ -64,5 +64,12 @@ mod tests {
         assert!(inspect(home.parent().unwrap(), Some(home.clone())).is_err());
         assert!(inspect(&home.join("fehlt"), None).is_err());
         assert!(inspect(Path::new("relativ"), None).is_err());
+    }
+
+    #[test]
+    fn nennt_den_fehlenden_ordner() {
+        let missing = temp("meldung").join("uhr");
+        let message = inspect(&missing, None).unwrap_err();
+        assert_eq!(message, format!("Diesen Ordner gibt es nicht: {}", missing.display()));
     }
 }

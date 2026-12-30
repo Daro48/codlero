@@ -5,14 +5,16 @@ export const MAX_AGENTS = 6;
 
 export const newId = () => crypto.randomUUID().slice(0, 8);
 
+/** Übernimmt aus `from` das Projekt und die Modelle. Die Agenten zählen in jedem neuen Chat wieder ab a1. */
 export function newChat(from?: Pick<Chat, "projectPath" | "projectName" | "agents">): Chat {
+  const models = from?.agents.length ? from.agents.map(({ model }) => model) : [DEFAULT_MODEL];
   return {
     id: newId(),
     title: "Neuer Chat",
     projectPath: from?.projectPath ?? "",
     projectName: from?.projectName ?? "",
     updatedAt: Date.now(),
-    agents: from ? structuredClone(from.agents) : [{ id: "a1", model: DEFAULT_MODEL }],
+    agents: models.map((model, index) => ({ id: `a${index + 1}`, model: structuredClone(model) })),
     entries: [],
     leadSession: null,
     leadContext: "",
@@ -136,6 +138,37 @@ export function shrunkSize(width: number, height: number): { width: number; heig
   const scale = MAX_IMAGE_EDGE / Math.max(width, height);
   if (scale >= 1) return null;
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
+type Size = { width: number; height: number };
+type Box = Size & { left: number; top: number };
+
+/** Ob ein Bild in Originalgröße über die Fläche hinausragt. Sonst gibt es nichts umzuschalten. */
+export function exceeds(image: Size, area: Size): boolean {
+  return image.width > area.width || image.height > area.height;
+}
+
+/** Das nächste geladene Bild in einer Richtung. Nach dem letzten geht es beim ersten weiter und umgekehrt. */
+export function nextImage(loaded: boolean[], current: number, step: 1 | -1): number {
+  const count = loaded.length;
+  for (let i = 1; i < count; i++) {
+    const index = (current + step * i + count) % count;
+    if (loaded[index]) return index;
+  }
+  return current;
+}
+
+/**
+ * Wie weit nach dem Umschalten der Größe zu scrollen ist, damit derselbe Bildpunkt unter der Maus bleibt.
+ * `before` und `after` sind die Lage des Bildes im Fenster vor und nach dem Umschalten.
+ */
+export function scrollToKeep(point: { x: number; y: number }, before: Box, after: Box): { x: number; y: number } {
+  // Liegt der Punkt neben dem Bild, zählt der nächste Rand.
+  const share = (offset: number, size: number) => (size > 0 ? Math.min(1, Math.max(0, offset / size)) : 0.5);
+  return {
+    x: after.left + share(point.x - before.left, before.width) * after.width - point.x,
+    y: after.top + share(point.y - before.top, before.height) * after.height - point.y,
+  };
 }
 
 /** Wurde die App mitten in der Arbeit geschlossen, ist nach dem Laden nichts davon mehr aktiv. */

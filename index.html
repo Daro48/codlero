@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/src/styles.css" />
     <title>codlero</title>
     <script type="module" src="/src/theme.ts"></script>
+    <script type="module" src="/src/zoom.ts"></script>
     <script type="module" src="/src/main.ts" defer></script>
   </head>
 
@@ -28,6 +29,19 @@
       </div>
       <ul id="chat-list" aria-label="Chats"></ul>
       <p id="save-error" class="hint error" role="alert"></p>
+      <div id="zoom" class="zoom" role="group" aria-label="Zoom der Oberfläche">
+        <button id="zoom-out" type="button" class="quiet" aria-label="Verkleinern" title="Verkleinern (Strg+Minus)">−</button>
+        <button
+          id="zoom-reset"
+          type="button"
+          class="quiet"
+          aria-label="100&nbsp;%, auf 100&nbsp;% zurücksetzen"
+          title="Auf 100&nbsp;% zurücksetzen (Strg+0)"
+        >
+          100&nbsp;%
+        </button>
+        <button id="zoom-in" type="button" class="quiet" aria-label="Vergrößern" title="Vergrößern (Strg+Plus)">+</button>
+      </div>
     </aside>
 
     <div class="workspace">
@@ -94,13 +108,13 @@
           type="button"
           class="quiet"
           aria-controls="key-panel"
-          title="Cursor-API-Schlüssel eintragen oder löschen"
+          title="ChatGPT anmelden oder Cursor-API-Schlüssel verwalten"
         >
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
             <circle cx="5" cy="11" r="2.5" />
             <path d="m7 9 6-6M10.5 5.5l2 2" />
           </svg>
-          <span class="label">API-Schlüssel</span>
+          <span class="label">KI-Konten</span>
         </button>
         <button
           id="theme-button"
@@ -121,6 +135,10 @@
       </header>
 
       <form id="key-panel" class="panel" hidden>
+        <button id="codex-login" type="button" class="primary">Mit ChatGPT anmelden</button>
+        <button id="codex-logout" type="button" class="quiet" title="Auch von Codex in VS Code abmelden">Abmelden</button>
+        <p class="hint">Die Abmeldung gilt auch für Codex in VS Code, wenn beide dieselbe Anmeldung nutzen.</p>
+        <p id="codex-status" class="hint" role="status">Nutzt dein Codex-Konto aus VS Code oder öffnet die Anmeldung bei OpenAI. Aktiviert ChatGPT für alle Agenten im aktuellen Chat.</p>
         <label for="key-input">Cursor-API-Schlüssel</label>
         <p class="hint">
           Er wird bei Cursor geprüft und in der Windows-Anmeldeinformationsverwaltung gespeichert.

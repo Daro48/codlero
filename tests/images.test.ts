@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MAX_IMAGES, imageTypeOf, pickImages, shrunkSize } from "../src/chat.ts";
+import {
+  MAX_IMAGES,
+  exceeds,
+  imageTypeOf,
+  nextImage,
+  pickImages,
+  scrollToKeep,
+  shrunkSize,
+} from "../src/chat.ts";
 
 const file = (name: string, type = "image/png") => ({ name, type });
 
@@ -30,6 +38,52 @@ test("verkleinert nur Bilder über 2000 Pixel und behält das Seitenverhältnis"
   assert.deepEqual(shrunkSize(4000, 3000), { width: 2000, height: 1500 });
   assert.deepEqual(shrunkSize(1000, 2500), { width: 800, height: 2000 });
   assert.deepEqual(shrunkSize(1, 30000), { width: 1, height: 2000 });
+});
+
+test("schaltet nur Bilder um, die nicht ganz auf die Fläche passen", () => {
+  const area = { width: 500, height: 400 };
+  assert.equal(exceeds({ width: 500, height: 400 }, area), false);
+  assert.equal(exceeds({ width: 501, height: 10 }, area), true);
+  assert.equal(exceeds({ width: 10, height: 401 }, area), true);
+  // Solange das Bild lädt, hat es noch keine Größe.
+  assert.equal(exceeds({ width: 0, height: 0 }, area), false);
+});
+
+test("blättert an den Enden herum und überspringt Bilder, die fehlen", () => {
+  const all = [true, true, true];
+  assert.equal(nextImage(all, 0, 1), 1);
+  assert.equal(nextImage(all, 2, 1), 0);
+  assert.equal(nextImage(all, 0, -1), 2);
+
+  const some = [false, true, false, true, false];
+  assert.equal(nextImage(some, 1, 1), 3);
+  assert.equal(nextImage(some, 3, 1), 1);
+  assert.equal(nextImage(some, 1, -1), 3);
+});
+
+test("bleibt beim Blättern stehen, wenn es kein anderes Bild gibt", () => {
+  for (const step of [1, -1] as const) {
+    assert.equal(nextImage([true], 0, step), 0);
+    assert.equal(nextImage([false, true, false], 1, step), 1);
+    assert.equal(nextImage([], 0, step), 0);
+  }
+});
+
+test("hält beim Umschalten den Bildpunkt unter der Maus fest", () => {
+  const fitted = { left: 100, top: 50, width: 400, height: 200 };
+  const original = { left: 20, top: 20, width: 2000, height: 1000 };
+  // Ein Viertel von links und die Mitte von oben liegen im Original bei 520 und 520.
+  assert.deepEqual(scrollToKeep({ x: 200, y: 150 }, fitted, original), { x: 320, y: 370 });
+  assert.deepEqual(scrollToKeep({ x: 100, y: 50 }, fitted, original), { x: -80, y: -30 });
+  assert.deepEqual(scrollToKeep({ x: 500, y: 250 }, fitted, original), { x: 1520, y: 770 });
+  assert.deepEqual(scrollToKeep({ x: 200, y: 150 }, fitted, fitted), { x: 0, y: 0 });
+});
+
+test("rechnet auch neben dem Bild und ohne Größe mit gültigen Werten", () => {
+  const box = { left: 100, top: 100, width: 100, height: 100 };
+  const large = { left: 0, top: 0, width: 1000, height: 1000 };
+  assert.deepEqual(scrollToKeep({ x: 0, y: 900 }, box, large), { x: 0, y: 100 });
+  assert.deepEqual(scrollToKeep({ x: 10, y: 10 }, { ...box, width: 0, height: 0 }, large), { x: 490, y: 490 });
 });
 
 test("erkennt das Format an den Daten statt an der Endung", () => {

@@ -55,6 +55,8 @@ export type Outcome = {
 };
 
 export type AgentEvent =
+  | { type: "codexLogin"; ok: boolean; message: string }
+  | { type: "codexLogout"; ok: boolean; message: string }
   | { type: "started"; agent: string }
   | { type: "session"; agent: string; sessionId: string }
   | { type: "text"; agent: string; text: string }

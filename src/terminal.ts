@@ -2,11 +2,13 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { FitAddon } from "@xterm/addon-fit";
-import { type ITheme, Terminal } from "@xterm/xterm";
+import { type IMarker, type ITheme, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
 import { samePath } from "./chat.ts";
-import { lastLines } from "./terminal-text.ts";
+import { type Match, countLabel, findMatches, matchAt, nearestMatch, stepMatch } from "./terminal-search.ts";
+import { countLines, lastLines, previewText, withoutLastBreak } from "./terminal-text.ts";
+import { zoomKey } from "./zoom-steps.ts";
 import { button, make } from "./view.ts";
 
 type Notice = { text: string; error?: boolean; restart?: boolean };
@@ -25,6 +27,8 @@ type Session = {
   screen: HTMLElement;
   state: "starting" | "running" | "ended";
   notice: Notice;
+  /** Mehrzeiliger Text, der erst nach einer Rückfrage eingefügt wird. */
+  pasting?: string;
   /** Eingaben, die noch nicht bei der Shell sind. */
   input: string;
   /** Größe, die das Backend zuletzt bekommen hat. */
@@ -34,43 +38,128 @@ type Session = {
 
 const SCROLLBACK = 5000;
 const NO_NOTICE: Notice = { text: "" };
+/** So lange sammelt die Suche neue Ausgabe, bevor sie neu zählt. */
+const SEARCH_DELAY = 150;
+
+const ICONS = {
+  add: "M8 3v10M3 8h10",
+  close: "m4.5 4.5 7 7M11.5 4.5l-7 7",
+  search: "M11.2 7a4.2 4.2 0 1 1-8.4 0 4.2 4.2 0 0 1 8.4 0Zm-1 3.2 3.3 3.3",
+  clear: "M2.5 4h11M2.5 8h6M2.5 12h5M10 9l4 4M14 9l-4 4",
+  restart: "M13 8a5 5 0 1 1-1.5-3.6L13 5.9M13 2.7v3.2H9.8",
+  previous: "m4 10 4-4 4 4",
+  next: "m4 6 4 4 4-4",
+  end: "M8 2.5V10M4.5 6.8 8 10.2l3.5-3.4M4 13.5h8",
+};
+
+function icon(name: keyof typeof ICONS): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "term-icon");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+
+/** Ein Knopf nur mit Symbol. Der Name ist vorlesbar, der Hinweis ergänzt etwa die Taste. */
+function iconButton(name: keyof typeof ICONS, label: string, onClick: () => void, hint = ""): HTMLButtonElement {
+  const node = button("", "term-button", onClick);
+  node.append(icon(name));
+  node.title = hint ? `${label} (${hint})` : label;
+  node.setAttribute("aria-label", label);
+  return node;
+}
 
 const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? "";
 const sizeOf = ({ cols, rows }: Terminal) => `${cols}x${rows}`;
 
 export function createTerminalPanel(root: HTMLElement, context: { projectPath: () => string }) {
   const project = make("span", "term-project");
-  const restartButton = button("Neu starten", "term-button", () => restart());
-  const closeButton = button("×", "term-button", () => toggle());
-  closeButton.title = "Terminal schließen (Strg+Ö)";
-  closeButton.setAttribute("aria-label", "Terminal schließen");
+  const searchButton = iconButton("search", "Suchen", () => (searchBar.hidden ? openSearch() : closeSearch()), "Strg+F");
+  const clearButton = iconButton("clear", "Anzeige und Verlauf leeren", () => clear());
+  const restartButton = iconButton("restart", "Shell neu starten", () => restart(), "beendet laufende Programme");
+  const closeButton = iconButton("close", "Terminal schließen", () => toggle(), "Strg+Ö");
+  searchButton.setAttribute("aria-expanded", "false");
+  const tools = make("div", "term-tools");
+  tools.append(searchButton, clearButton, restartButton, closeButton);
   const title = make("strong", "", "Terminal");
   const tabs = make("div", "term-tabs");
   tabs.setAttribute("role", "group");
   tabs.setAttribute("aria-label", "Offene Terminals");
-  const addButton = button("+", "term-button", () => add());
-  addButton.title = "Weiteres Terminal öffnen";
-  addButton.setAttribute("aria-label", "Weiteres Terminal öffnen");
+  const addButton = iconButton("add", "Weiteres Terminal öffnen", () => add());
   const head = make("div", "term-head");
-  head.append(title, tabs, addButton, project, restartButton, closeButton);
+  head.append(title, tabs, addButton, project, tools);
+
+  const searchInput = make("input", "term-search-input");
+  searchInput.placeholder = "Suchen";
+  searchInput.spellcheck = false;
+  searchInput.autocomplete = "off";
+  searchInput.setAttribute("aria-label", "Im Terminal suchen");
+  const searchCount = make("span", "term-search-count");
+  searchCount.setAttribute("role", "status");
+  const searchBar = make("div", "term-search");
+  searchBar.setAttribute("role", "search");
+  searchBar.hidden = true;
+  searchBar.append(
+    searchInput,
+    searchCount,
+    iconButton("previous", "Voriger Treffer", () => jump(-1), "Umschalt+Enter"),
+    iconButton("next", "Nächster Treffer", () => jump(1), "Enter"),
+    iconButton("close", "Suche schließen", () => closeSearch(), "Escape"),
+  );
 
   const noticeText = make("span");
   noticeText.setAttribute("role", "status");
-  const noticeRestart = button("Neu starten", "term-button", () => restart());
+  const noticeRestart = button("Neu starten", "term-notice-button", () => restart());
   const noticeBar = make("div", "term-notice");
   noticeBar.append(noticeText, noticeRestart);
 
   const empty = make("p", "term-empty", "Wähle zuerst einen Projektordner.");
   const body = make("div", "term-body");
   body.append(empty);
+
+  const endButton = iconButton("end", "Ans Ende springen", () => scrollToEnd());
+  endButton.classList.add("term-end");
+  endButton.hidden = true;
+
+  const pasteTitle = make("strong");
+  pasteTitle.id = "term-paste-title";
+  const pastePreview = make("pre", "term-paste-preview");
+  const pasteConfirm = button("Einfügen", "term-paste-confirm", () => answerPaste(true));
+  const pasteCancel = button("Abbrechen", "term-paste-cancel", () => answerPaste(false));
+  const pasteButtons = make("div", "term-paste-buttons");
+  pasteButtons.append(pasteConfirm, pasteCancel);
+  const pasteBox = make("div", "term-paste");
+  pasteBox.setAttribute("role", "alertdialog");
+  pasteBox.setAttribute("aria-labelledby", pasteTitle.id);
+  pasteBox.hidden = true;
+  pasteBox.append(pasteTitle, pastePreview, pasteButtons);
+
+  // Knopf und Rückfrage liegen über dem Terminal und ändern seine Größe nicht. Im Quelltext stehen sie
+  // davor, weil Tab im Terminal der Shell gehört und man danach nicht mehr zu ihnen käme.
+  const stage = make("div", "term-stage");
+  stage.append(endButton, pasteBox, body);
   const probe = make("span");
   probe.hidden = true;
-  root.replaceChildren(head, noticeBar, body, probe);
+  root.replaceChildren(head, searchBar, noticeBar, stage, probe);
 
   const sessions = new Set<Session>();
   let shown: Session | undefined;
   let shownPath: string | undefined;
   let uses = 0;
+
+  let matches: Match[] = [];
+  /** Der ausgewählte Treffer in `matches`, sonst -1. */
+  let current = -1;
+  /** Die Zeile des ausgewählten Treffers. Sie wandert mit, wenn oben Verlauf wegfällt. */
+  let marked: { session: Session; line: IMarker } | undefined;
+  /** Oberste Zeile, die beim nächsten Schub Ausgabe stehen bleiben soll, damit der Treffer sichtbar bleibt. */
+  let held: IMarker | undefined;
+  let searchTimer = 0;
+  /** Das Terminal hat seit der letzten Suche eine andere Größe bekommen. */
+  let rewrapped = false;
 
   // Nach einem Neuladen der Seite gehören die alten Shells niemandem mehr.
   const ready = invoke("terminal_close_all").catch((err) => console.error(err));
@@ -122,7 +211,9 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
       tab.hidden = !own.includes(session);
       tab.classList.toggle("term-active", session === shown);
       tab.classList.toggle("term-ended", session.state === "ended");
-      open.title = session.state === "ended" ? "Diese Shell ist beendet" : "";
+      const ended = session.state === "ended";
+      open.title = ended ? "Diese Shell ist beendet" : open.textContent ?? "";
+      open.setAttribute("aria-label", `Terminal ${session.number}${ended ? ", beendet" : ""}`);
       if (session === shown) open.setAttribute("aria-current", "true");
       else open.removeAttribute("aria-current");
       // Das letzte bleibt, zum Ausblenden gibt es den Knopf ganz rechts.
@@ -143,6 +234,43 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     if (session === shown) renderNotice();
   }
 
+  /** Gleicht ab, was von Bildschirm und Scrollposition der sichtbaren Shell abhängt. */
+  function renderView() {
+    const buffer = shown?.term.buffer.active;
+    // Im alternativen Bildschirm zeichnet ein Programm, dessen Anzeige soll niemand löschen.
+    clearButton.disabled = !buffer || buffer.type === "alternate";
+    const atEnd = !buffer || buffer.viewportY >= buffer.baseY;
+    if (atEnd && endButton === document.activeElement) shown?.term.focus();
+    endButton.hidden = atEnd;
+  }
+
+  function scrollToEnd() {
+    release();
+    shown?.term.scrollToBottom();
+    shown?.term.focus();
+  }
+
+  /**
+   * Leert Anzeige und Verlauf, ohne der Shell etwas zu schicken. Windows rechnet weiter mit der alten
+   * Cursorzeile. Die Eingabezeile bleibt deshalb auf ihrer Höhe, sonst landet die nächste Ausgabe daneben.
+   */
+  function clear() {
+    if (!shown) return;
+    const { term } = shown;
+    // Der Rückruf kommt, sobald alle bisherige Ausgabe verarbeitet ist. Erst dann stimmt die Cursorzeile.
+    term.write("", () => {
+      const buffer = term.buffer.active;
+      if (buffer.type === "alternate") return;
+      if (shown?.term === term) unmark();
+      const { cursorX, cursorY } = buffer;
+      // Sonst folgt die Anzeige neuer Ausgabe nicht, wenn vorher nach oben gescrollt war.
+      term.scrollToBottom();
+      term.clear();
+      if (cursorY) term.write(`\x1b[${cursorY}L\x1b[${cursorY + 1};${cursorX + 1}H`);
+    });
+    term.focus();
+  }
+
   /** Passt das sichtbare Terminal an den Platz an. Die neue Größe meldet `onResize` weiter. */
   function resize() {
     if (!shown || root.hidden || !body.clientWidth || !body.clientHeight) return;
@@ -152,13 +280,18 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   }
 
   function show(session: Session | undefined) {
-    const hadFocus = body.contains(document.activeElement);
+    const hadFocus = stage.contains(document.activeElement);
+    if (session !== shown) unmark();
     shown = session;
     if (session) session.used = ++uses;
     for (const other of sessions) other.screen.hidden = other !== session;
     renderTabs();
     renderNotice();
+    renderPaste();
+    if (!session) closeSearch();
     resize();
+    search(true);
+    renderView();
     if (hadFocus) session?.term.focus();
   }
 
@@ -168,8 +301,127 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     title.hidden = empty.hidden = Boolean(path);
     project.textContent = folderName(path);
     project.title = path;
-    restartButton.disabled = addButton.disabled = !path;
+    searchButton.disabled = restartButton.disabled = addButton.disabled = !path;
     show(path ? (find(path) ?? start(path)) : undefined);
+  }
+
+  // --- Suche ---
+
+  function openSearch() {
+    if (!shown) return;
+    if (searchBar.hidden) {
+      searchBar.hidden = false;
+      searchButton.setAttribute("aria-expanded", "true");
+      resize();
+      search(true);
+    }
+    searchInput.focus();
+    searchInput.select();
+  }
+
+  function closeSearch() {
+    if (searchBar.hidden) return;
+    searchBar.hidden = true;
+    searchButton.setAttribute("aria-expanded", "false");
+    clearTimeout(searchTimer);
+    searchTimer = 0;
+    // Ohne Markierung bricht Strg+C wieder ab, statt nur zu kopieren.
+    unmark();
+    matches = [];
+    resize();
+    shown?.term.focus();
+  }
+
+  function release() {
+    held?.dispose();
+    held = undefined;
+  }
+
+  function unmark() {
+    release();
+    marked?.line.dispose();
+    // Eine geschlossene Shell gibt es nicht mehr, ihre Markierung auch nicht.
+    if (marked && sessions.has(marked.session)) marked.session.term.clearSelection();
+    marked = undefined;
+    current = -1;
+  }
+
+  /** Wählt einen Treffer aus und holt ihn in den Blick, falls er nicht zu sehen ist. */
+  function mark(index: number) {
+    unmark();
+    const match = matches[index];
+    if (!shown || !match) return;
+    const { term } = shown;
+    const buffer = term.buffer.active;
+    const markerAt = (row: number) => term.registerMarker(row - buffer.baseY - buffer.cursorY);
+    current = index;
+    marked = { session: shown, line: markerAt(match.row) };
+    term.select(match.column, match.row, match.length);
+    const last = match.row + Math.floor((match.column + match.length - 1) / term.cols);
+    if (match.row < buffer.viewportY || last >= buffer.viewportY + term.rows) {
+      term.scrollToLine(Math.max(0, match.row - Math.floor(term.rows / 3)));
+    }
+    // Am Ende folgt xterm.js neuer Ausgabe und schöbe den Treffer aus dem Bild.
+    if (buffer.viewportY === buffer.baseY) held = markerAt(buffer.viewportY);
+  }
+
+  /** Sucht neu. Nur mit `select` wird ein Treffer ausgewählt, sonst bleibt alles stehen und es wird nur gezählt. */
+  function search(select: boolean) {
+    clearTimeout(searchTimer);
+    searchTimer = 0;
+    if (!shown || searchBar.hidden) return;
+    const { term } = shown;
+    const buffer = term.buffer.active;
+    const row = marked?.line.line ?? -1;
+    const place = row < 0 ? undefined : { row, column: matches[current].column };
+    const before = { index: current, count: matches.length };
+    matches = findMatches(buffer, searchInput.value, term.cols);
+    const nearest = () => nearestMatch(matches, place ?? { row: buffer.viewportY, column: 0 });
+    if (select) {
+      mark(nearest());
+    } else if (rewrapped && before.index >= 0) {
+      // Beim Umbrechen verschieben sich die Treffer, ihre Reihenfolge bleibt aber gleich.
+      mark(matches.length === before.count ? before.index : nearest());
+    } else {
+      const index = place ? matchAt(matches, place) : -1;
+      if (index < 0) unmark();
+      else current = index;
+    }
+    rewrapped = false;
+    renderCount();
+  }
+
+  function searchLater() {
+    if (searchBar.hidden || searchTimer) return;
+    searchTimer = window.setTimeout(() => search(false), SEARCH_DELAY);
+  }
+
+  function jump(step: 1 | -1) {
+    // Seit der letzten Suche kann sich der Puffer verschoben haben.
+    search(false);
+    if (current < 0) search(true);
+    else mark(stepMatch(matches.length, current, step));
+    renderCount();
+  }
+
+  function renderCount() {
+    const empty = !searchInput.value;
+    searchCount.textContent = empty ? "" : countLabel(matches.length, current);
+    searchCount.classList.toggle("term-none", !empty && !matches.length);
+  }
+
+  /** Nach neuer Ausgabe. Beim ausgewählten Treffer bleibt die Anzeige stehen, statt nach unten zu laufen. */
+  function outputArrived(session: Session) {
+    if (session !== shown) return;
+    const { term } = session;
+    const { viewportY, baseY } = term.buffer.active;
+    if (held && held.line >= 0 && held.line < viewportY && viewportY === baseY) {
+      const { line } = held;
+      release();
+      term.scrollToLine(line);
+    }
+    renderView();
+    searchLater();
   }
 
   // --- Shell ---
@@ -206,10 +458,9 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
         show(session);
         session.term.focus();
       }),
-      close: button("×", "term-tab-close", () => closeSession(session)),
+      close: iconButton("close", `${name} beenden`, () => closeSession(session)),
     };
-    tab.close.title = `${name} beenden`;
-    tab.close.setAttribute("aria-label", `${name} beenden`);
+    tab.close.className = "term-tab-close";
     tab.root.append(tab.open, tab.close);
     const next = inProject(path).find((other) => other.number > number);
     tabs.insertBefore(tab.root, next?.tab.root ?? null);
@@ -234,11 +485,32 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     // Muss vor der ersten Ausgabe stehen: Windows wartet beim Start auf die Antwort zur Cursorposition.
     term.onData((data) => {
       if (session.state === "ended") return;
+      // Wer weitertippt, will die Ausgabe wieder mitlaufen sehen.
+      if (session === shown) release();
       session.input += data;
       void sync(session);
     });
-    term.onResize(() => void sync(session));
+    term.onResize(() => {
+      void sync(session);
+      if (session !== shown) return;
+      // xterm.js hebt gleich danach die Markierung auf, deshalb erst später neu auswählen.
+      rewrapped = true;
+      searchLater();
+    });
+    term.onScroll(() => {
+      if (session === shown) renderView();
+    });
+    term.onWriteParsed(() => outputArrived(session));
+    term.buffer.onBufferChange(() => {
+      if (session !== shown) return;
+      // Der andere Bildschirm hat eigene Zeilen, dort gilt der alte Treffer nicht.
+      unmark();
+      renderView();
+      searchLater();
+    });
     term.attachCustomKeyEventHandler((event) => handleKey(session, event));
+    // Strg+Mausrad zoomt die Oberfläche und ist nichts für das laufende Programm.
+    term.attachCustomWheelEventHandler((event) => !event.ctrlKey);
     void launch(session);
     return session;
   }
@@ -297,6 +569,8 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     session.state = "ended";
     session.term.options.disableStdin = true;
     session.term.options.cursorBlink = false;
+    session.pasting = undefined;
+    if (session === shown) renderPaste();
     say(session, { ...notice, restart: true });
     renderTabs();
   }
@@ -341,7 +615,14 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
 
   /** Liefert `false`, wenn die Taste nicht an die Shell gehen soll. */
   function handleKey(session: Session, event: KeyboardEvent): boolean {
-    if (event.type !== "keydown" || !event.ctrlKey || event.altKey || event.metaKey) return true;
+    if (event.type === "keydown" && event.key === "Escape" && !searchBar.hidden && !event.isComposing) {
+      event.preventDefault();
+      closeSearch();
+      return false;
+    }
+    if (!event.ctrlKey || event.altKey || event.metaKey) return true;
+    if (zoomKey(event)) return false;
+    if (event.type !== "keydown") return true;
     const key = event.key.toLowerCase();
     if (key === "v") {
       event.preventDefault();
@@ -368,7 +649,35 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     }
     if (session.state === "ended") return;
     say(session, notice);
-    if (text) session.term.paste(text);
+    if (!text) return;
+    // Ohne bracketed paste ist jeder Umbruch für die Shell ein Enter.
+    const asIs = session.term.modes.bracketedPasteMode;
+    if (!asIs) text = withoutLastBreak(text);
+    const ask = !asIs && countLines(text) > 1;
+    session.pasting = ask ? text : undefined;
+    if (!ask && text) session.term.paste(text);
+    if (session !== shown) return;
+    renderPaste();
+    if (ask && root.contains(document.activeElement)) pasteCancel.focus();
+  }
+
+  /** Die Rückfrage gehört zu ihrer Shell. Nach einem Wechsel des Reiters wartet sie dort. */
+  function renderPaste() {
+    const text = shown?.pasting;
+    const hadFocus = pasteBox.contains(document.activeElement);
+    pasteBox.hidden = text === undefined;
+    pasteTitle.textContent = text === undefined ? "" : `${countLines(text)} Zeilen in Terminal ${shown?.number} einfügen?`;
+    pastePreview.textContent = text === undefined ? "" : previewText(text);
+    if (hadFocus && pasteBox.hidden) shown?.term.focus();
+  }
+
+  function answerPaste(confirmed: boolean) {
+    const text = shown?.pasting;
+    if (!shown || text === undefined) return;
+    shown.pasting = undefined;
+    renderPaste();
+    if (confirmed) shown.term.paste(text);
+    shown.term.focus();
   }
 
   async function copy(session: Session) {
@@ -396,6 +705,7 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   function toggle() {
     root.hidden = !root.hidden;
     if (root.hidden) {
+      closeSearch();
       document.querySelector<HTMLElement>(".pane-active .message-input")?.focus();
       return;
     }
@@ -430,6 +740,34 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     true,
   );
 
+  root.addEventListener(
+    "keydown",
+    (event) => {
+      if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || event.key.toLowerCase() !== "f") return;
+      // Im alternativen Bildschirm, etwa in einem Editor, gehört die Taste dem Programm.
+      if (body.contains(event.target as Node) && shown?.term.buffer.active.type === "alternate") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) openSearch();
+    },
+    true,
+  );
+
+  searchInput.addEventListener("input", () => search(true));
+  searchBar.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape") closeSearch();
+    else if (event.key === "Enter" && event.target === searchInput) jump(event.shiftKey ? -1 : 1);
+    else return;
+    event.preventDefault();
+  });
+
+  pasteBox.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    answerPaste(false);
+  });
+
   // Ebenso hier: xterm.js schöbe sonst sein Eingabefeld für das Browsermenü unter die Maus.
   body.addEventListener(
     "contextmenu",
@@ -442,6 +780,8 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   );
 
   new ResizeObserver(resize).observe(body);
+  // Beim Zoomen ändert sich auch die Größe der Zeichen. xterm.js misst sie erst nach diesem Ereignis neu.
+  window.addEventListener("resize", () => requestAnimationFrame(resize));
 
   return { read, refresh, toggle };
 }

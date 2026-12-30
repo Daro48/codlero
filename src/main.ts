@@ -30,6 +30,7 @@ import {
 } from "./plan.ts";
 import type { AgentEvent, Chat, ChatSummary, Entry, ImageRef, Model, Outcome, PlanEntry } from "./types.ts";
 import { createApprovals } from "./approvals.ts";
+import { createChatList } from "./chat-list.ts";
 import { createFilesPanel } from "./files.ts";
 import { createGitPanel } from "./git-panel.ts";
 import { blockStrayDrops, forgetImages, imageGallery, putBackImages, saveImages } from "./images.ts";
@@ -74,7 +75,10 @@ function element<T extends HTMLElement>(id: string): T {
   return found as T;
 }
 
-const chatList = element("chat-list");
+const sidebar = element("sidebar");
+const sidebarButton = element<HTMLButtonElement>("sidebar-button");
+const newChatButton = element<HTMLButtonElement>("new-chat");
+const saveError = element("save-error");
 const panesRoot = element("panes");
 const splitButton = element<HTMLButtonElement>("split-button");
 const projectButton = element<HTMLButtonElement>("project-button");
@@ -93,9 +97,15 @@ const keyDelete = element<HTMLButtonElement>("key-delete");
 const keyStatus = element("key-status");
 
 let summaries: ChatSummary[] = [];
-let models: Model[] = [];
+const codex: Model = { id: "openai:codex", name: "ChatGPT (Codex)", params: [] };
+const login = element<HTMLButtonElement>("codex-login");
+const logout = element<HTMLButtonElement>("codex-logout");
+const loginStatus = element<HTMLElement>("codex-status");
+let loginChat: Chat | undefined;
+let models: Model[] = [DEFAULT_MODEL, codex];
 let modelError = "";
 const chats = new Map<string, Chat>();
+const loading = new Map<string, Promise<Chat>>();
 const runs = new Map<string, Run>();
 const saveTimers = new Map<string, number>();
 /** Getippte, noch nicht gesendete Texte der Chats, die gerade nicht offen sind. */
@@ -105,16 +115,31 @@ let opening = 0;
 
 const approvals = createApprovals({
   agentLabel: (key) => agentName(agentOf(key)),
-  changed: renderChatList,
+  changed: () => chatList.draw(),
 });
 
 /** Die Bereiche von links nach rechts. Einer ist aktiv, nach ihm richten sich Kopfzeile, Terminal, Dateien und Git. */
-const panes: Pane[] = [buildPane(newChat())];
+const initialChat = newChat();
+const defaultTitle = initialChat.title;
+const panes: Pane[] = [buildPane(initialChat)];
 let active = panes[0];
 panesRoot.append(active.root);
 
 /** Der Bereich, in dem ein Chat gerade zu sehen ist. */
 const paneOf = (chatId: string): Pane | undefined => panes.find(({ chat }) => chat.id === chatId);
+
+const chatList = createChatList(element("chat-list"), {
+  chats: () => summaries,
+  state: (id) => ({
+    active: id === active.chat.id,
+    visible: Boolean(paneOf(id)),
+    work: !runs.has(id) ? "" : approvals.waiting(id) ? "Wartet auf deine Erlaubnis" : "Arbeitet …",
+  }),
+  full: () => (panes.length < MAX_PANES ? "" : PANES_FULL),
+  open: (id, beside) => void openChat(id, beside),
+  remove: (id) => void deleteChat(id),
+  rename: (id, title) => void renameChat(id, title),
+});
 
 // --- Speichern ---
 
@@ -125,7 +150,7 @@ async function saveNow(chat: Chat) {
     await invoke("save_chat", { chat });
   } catch (err) {
     console.error(err);
-    element("save-error").textContent = String(err);
+    saveError.textContent = String(err);
   }
 }
 
@@ -144,7 +169,7 @@ function touch(chat: Chat) {
   chat.updatedAt = Date.now();
   const { id, title, projectName, updatedAt } = chat;
   summaries = [{ id, title, projectName, updatedAt }, ...summaries.filter((other) => other.id !== id)];
-  renderChatList();
+  chatList.draw();
   renderPaneHeads();
   scheduleSave(chat);
 }
@@ -198,61 +223,6 @@ function add(chat: Chat, entry: Entry) {
 
 const note = (chat: Chat, text: string, error = false) => add(chat, { kind: "note", text, error });
 
-function renderChatList() {
-  // Beim Neuzeichnen verliert ein Knopf in der Liste sonst den Fokus.
-  const focused = chatList.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
-  const focusedId = focused?.closest("li")?.dataset.id;
-  chatList.replaceChildren(
-    ...summaries.map(({ id, title, projectName }) => {
-      const item = make("li");
-      const busy = runs.has(id);
-      const work = approvals.waiting(id) ? "Wartet auf deine Erlaubnis" : "Arbeitet …";
-      const visible = Boolean(paneOf(id));
-      item.dataset.id = id;
-      item.classList.toggle("active", id === active.chat.id);
-      item.classList.toggle("visible", visible);
-      item.classList.toggle("busy", busy);
-      const openButton = make("button", "chat-open");
-      openButton.type = "button";
-      openButton.title = title;
-      if (id === active.chat.id) openButton.setAttribute("aria-current", "true");
-      const place = [busy ? work : "", projectName].filter(Boolean).join(" · ");
-      openButton.append(make("span", "chat-title", title), make("span", "hint", place));
-      openButton.addEventListener("click", (event) => void openChat(id, event.ctrlKey));
-
-      const beside = make("button", "chat-beside", "◫");
-      beside.type = "button";
-      beside.title = panes.length < MAX_PANES ? "Daneben öffnen (Strg+Klick)" : PANES_FULL;
-      beside.setAttribute("aria-label", `Chat „${title}“ daneben öffnen`);
-      beside.hidden = visible;
-      beside.disabled = panes.length >= MAX_PANES;
-      beside.addEventListener("click", () => void openChat(id, true));
-
-      const remove = make("button", "chat-delete", "×");
-      remove.type = "button";
-      remove.title = busy ? "Solange Agenten arbeiten, lässt sich der Chat nicht löschen" : "Chat löschen";
-      remove.setAttribute("aria-label", `Chat „${title}“ löschen`);
-      remove.disabled = busy;
-      remove.addEventListener("click", () => {
-        if (remove.dataset.confirm) return void deleteChat(id);
-        remove.dataset.confirm = "1";
-        remove.textContent = "Löschen?";
-        remove.setAttribute("aria-label", `Chat „${title}“ wirklich löschen?`);
-      });
-      remove.addEventListener("blur", () => {
-        delete remove.dataset.confirm;
-        remove.textContent = "×";
-        remove.setAttribute("aria-label", `Chat „${title}“ löschen`);
-      });
-      item.append(openButton, beside, remove);
-      return item;
-    }),
-  );
-  if (!focused || !focusedId) return;
-  const item = [...chatList.children].find((node) => (node as HTMLElement).dataset.id === focusedId);
-  item?.querySelector<HTMLElement>(`.${focused.className}`)?.focus({ preventScroll: true });
-}
-
 /** Der geklickte Knopf ist nach dem Neuzeichnen weg, der Fokus bleibt so trotzdem in der Leiste. */
 function focusAgents({ agentBar }: Pane) {
   [...agentBar.querySelectorAll<HTMLElement>("select, .plus:enabled")].at(-1)?.focus();
@@ -303,7 +273,7 @@ function renderAgents(pane: Pane) {
   });
   agentBar.replaceChildren(...chips, plus);
 
-  if (modelError) {
+  if (modelError && chat.agents.some(a => a.model.id !== codex.id)) {
     const retry = make("button", "link", "Modelle neu laden");
     retry.type = "button";
     retry.addEventListener("click", () => void loadModels());
@@ -342,7 +312,7 @@ function renderShared() {
   void gitPanel.refresh();
   filesPanel.refresh();
   keySave.disabled = keyDelete.disabled = runs.size > 0;
-  renderChatList();
+  chatList.draw();
   renderPaneHeads();
   for (const { chat, view } of panes) {
     for (const hint of view.querySelectorAll(".git-hint")) {
@@ -527,6 +497,51 @@ function closePane(pane: Pane) {
 
 // --- Chats ---
 
+function startNewChat() {
+  showChat(newChat(active.chat));
+  active.message.focus();
+}
+
+/** Holt einen Chat. Von jedem gibt es nur ein Objekt, auch wenn er zweimal zugleich geladen wird. */
+function loadChat(id: string): Promise<Chat> {
+  const known = chats.get(id);
+  if (known) return Promise.resolve(known);
+  const pending = loading.get(id);
+  if (pending) return pending;
+  const request = invoke<Chat>("load_chat", { id })
+    .then((loaded) => {
+      const chat = repair(loaded);
+      if (summaries.some((summary) => summary.id === id)) chats.set(id, chat);
+      return chat;
+    })
+    .finally(() => loading.delete(id));
+  loading.set(id, request);
+  return request;
+}
+
+/** Benennt einen Chat um. updatedAt bleibt, damit er in der Liste nicht nach oben springt. */
+async function renameChat(id: string, title: string) {
+  const known = () => summaries.find((chat) => chat.id === id);
+  const old = known()?.title;
+  if (old === undefined) return;
+  const show = (text: string) => {
+    summaries = summaries.map((chat) => (chat.id === id ? { ...chat, title: text } : chat));
+    chatList.draw();
+  };
+  show(title);
+  try {
+    const chat = await loadChat(id);
+    // Während des Ladens kann er gelöscht worden sein und darf dann nicht zurückkommen.
+    if (known()?.title !== title) return;
+    chat.title = title;
+    renderPaneHeads();
+    scheduleSave(chat);
+  } catch (err) {
+    if (known()?.title === title) show(old);
+    saveError.textContent = String(err);
+  }
+}
+
 /** Zeigt einen Chat im aktiven Bereich oder daneben. Ist er schon zu sehen, wird sein Bereich aktiv. */
 async function openChat(id: string, beside = false) {
   const request = ++opening;
@@ -539,9 +554,9 @@ async function openChat(id: string, beside = false) {
   }
   if (beside && panes.length >= MAX_PANES) return;
   try {
-    const chat = chats.get(id) ?? repair(await invoke<Chat>("load_chat", { id }));
+    const chat = await loadChat(id);
     // Während des Ladens kann ein anderer Chat gewählt oder der Bereich geschlossen worden sein.
-    if (request !== opening || !panes.includes(pane)) return;
+    if (request !== opening || !panes.includes(pane) || !chats.has(id)) return;
     if (beside) addPane(chat);
     else showChat(chat, pane);
   } catch (err) {
@@ -562,7 +577,7 @@ async function deleteChat(id: string) {
     forgetImages(id);
     approvals.clear(id);
     const pane = paneOf(id);
-    if (!pane) renderChatList();
+    if (!pane) chatList.draw();
     else if (panes.length > 1) closePane(pane);
     else showChat(newChat(deleted));
   } catch (err) {
@@ -657,7 +672,9 @@ async function sendMessage(pane: Pane) {
         update(chat, entry);
       }
     }
-    if (!chat.entries.some(({ kind }) => kind === "user")) chat.title = titleFrom(text);
+    // Einen Entwurf kann man schon in der Liste umbenannt haben, dann bleibt es bei dem Titel.
+    const untitled = chat.title === defaultTitle;
+    if (untitled && !chat.entries.some(({ kind }) => kind === "user")) chat.title = titleFrom(text);
     add(chat, { kind: "user", text, images });
     if (parallel) note(chat, PARALLEL_NOTE);
     const view = paneOf(chat.id)?.view;
@@ -666,12 +683,14 @@ async function sendMessage(pane: Pane) {
 
     run.waiting.add(key);
     const { id, params } = modelFor(chat, chat.agents[0].id);
-    const prompt = team ? planningPrompt(goal, chat.agents, images.length > 0) : soloPrompt(goal, parallel);
+    const prompt = team ? planningPrompt(goal, chat.agents, images.length > 0) : soloPrompt(goal, parallel, id !== codex.id);
+    const switched = chat.leadSession && chat.leadSession.startsWith("codex:") !== (id === codex.id);
+    if (switched) note(chat, "Anbieter gewechselt. Die neue Sitzung beginnt ohne den bisherigen Chatverlauf.");
     await dispatch(chat, run, key, {
       text: chat.leadContext ? `${chat.leadContext}\n\n---\n\n${prompt}` : prompt,
       images,
       model: { id, params },
-      resumeId: chat.leadSession,
+      resumeId: switched ? null : chat.leadSession,
       readOnly: team,
       task: goal,
     });
@@ -822,7 +841,21 @@ function readTerminal(projectPath: string, lines: number): string | null {
 }
 
 function handleEvent(event: AgentEvent) {
+  if (event.type === "codexLogin" || event.type === "codexLogout") {
+    login.disabled = logout.disabled = false;
+    loginStatus.textContent = event.message;
+    loginStatus.classList.toggle("error", !event.ok);
+    if (event.type === "codexLogin" && event.ok && loginChat === active.chat && !runs.has(loginChat.id)) {
+      for (const agent of loginChat.agents) agent.model = codex;
+      scheduleSave(loginChat);
+      renderAgents(active);
+      loginStatus.textContent = "Angemeldet. Alle Agenten in diesem Chat verwenden ChatGPT.";
+    }
+    loginChat = undefined;
+    return;
+  }
   if (event.type === "exited") {
+    login.disabled = logout.disabled = false;
     for (const [chatId, run] of [...runs]) {
       const chat = chats.get(chatId);
       if (!chat || run.waiting.size === 0) continue;
@@ -883,7 +916,8 @@ function handleEvent(event: AgentEvent) {
     case "error":
       note(chat, prefix + event.message, true);
       settle(chat, run, event.agent, agent, false);
-      if (event.kind === "auth") showKeyPanel(true);
+      if (event.kind === "limit") note(chat, "Unter KI-Konten kannst du zu ChatGPT wechseln und die Anfrage erneut senden.");
+      if (event.kind === "auth" || event.kind === "codexAuth") showKeyPanel(true);
       break;
   }
 }
@@ -920,7 +954,7 @@ async function saveKey() {
 async function deleteKey() {
   try {
     await invoke("delete_api_key");
-    models = [];
+    models = [DEFAULT_MODEL, codex];
     setKeyStatus("Der Schlüssel wurde gelöscht.");
     panes.forEach(renderAgents);
   } catch (err) {
@@ -930,7 +964,7 @@ async function deleteKey() {
 
 async function loadModels() {
   try {
-    models = await invoke<Model[]>("list_models");
+    models = [...await invoke<Model[]>("list_models"), codex];
     modelError = "";
   } catch (err) {
     modelError = String(err);
@@ -976,10 +1010,9 @@ setupSendKeys(
 );
 blockStrayDrops();
 projectButton.addEventListener("click", () => void chooseProject(active));
-element("new-chat").addEventListener("click", () => {
-  showChat(newChat(active.chat));
-  active.message.focus();
-});
+newChatButton.title += " (Strg+N)";
+newChatButton.setAttribute("aria-keyshortcuts", "Control+N");
+newChatButton.addEventListener("click", startNewChat);
 splitButton.addEventListener("click", () => {
   addPane(newChat(active.chat));
   active.message.focus();
@@ -991,8 +1024,7 @@ followPanel(terminalRoot, terminalButton, "aria-pressed");
 followPanel(filesRoot, filesButton, "aria-pressed");
 followPanel(gitRoot, gitButton, "aria-pressed");
 followPanel(keyPanel, keyButton, "aria-expanded");
-const sidebar = element("sidebar");
-setupSidebar(sidebar, element("sidebar-button"));
+setupSidebar(sidebar, sidebarButton);
 sidebar.append(createResizer(sidebar, { edge: "right", name: "sidebar", label: "Breite der Chatliste" }));
 terminalRoot.append(createResizer(terminalRoot, { edge: "top", name: "terminal", label: "Höhe des Terminals" }));
 filesRoot.append(createResizer(filesRoot, { edge: "left", name: "files", label: "Breite der Dateien" }));
@@ -1008,7 +1040,33 @@ document.addEventListener("keydown", (event) => {
   if (!keyPanel.hidden && !gitRoot.contains(event.target as Node)) showKeyPanel(false);
   else if (!gitRoot.hidden) gitPanel.toggle();
 });
+document.addEventListener("keydown", (event) => {
+  if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || event.defaultPrevented) return;
+  const key = event.key.toLowerCase();
+  if (key !== "n" && key !== "k") return;
+  // Im Terminal gehören beide Tasten der Shell, vor einem offenen Dialog bleibt die Seite dahinter stehen.
+  if (terminalRoot.contains(event.target as Node) || document.querySelector("dialog[open]")) return;
+  event.preventDefault();
+  if (event.repeat) return;
+  if (key === "n") return startNewChat();
+  // Der Knopf merkt sich auch, dass die Seitenleiste wieder offen ist.
+  if (sidebar.hidden) sidebarButton.click();
+  chatList.focusSearch();
+});
 keyButton.addEventListener("click", () => showKeyPanel(Boolean(keyPanel.hidden)));
+async function changeChatGPTAccount(signOut: boolean) {
+  loginChat = signOut ? undefined : active.chat;
+  login.disabled = logout.disabled = true;
+  loginStatus.textContent = signOut ? "Abmeldung läuft …" : "Konto wird geprüft. Schließe bei Bedarf die Anmeldung im Browser ab …";
+  try {
+    await invoke(signOut ? "logout_chatgpt" : "login_chatgpt");
+  } catch (err) {
+    login.disabled = logout.disabled = false;
+    loginStatus.textContent = String(err);
+  }
+}
+login.addEventListener("click", () => void changeChatGPTAccount(false));
+logout.addEventListener("click", () => void changeChatGPTAccount(true));
 keyPanel.addEventListener("submit", (event) => {
   event.preventDefault();
   void saveKey();
@@ -1029,14 +1087,14 @@ async function restorePanes(): Promise<boolean> {
   const saved = savedPanes(localStorage.getItem(PANES_STORAGE), known);
   // Ältere Versionen kannten nur einen Bereich.
   const ids = saved.length ? saved : known.filter((id) => id === lastActive);
-  const results = await Promise.allSettled(ids.map((id) => invoke<Chat>("load_chat", { id })));
+  const results = await Promise.allSettled(ids.map(loadChat));
 
   let count = 0;
   const errors: string[] = [];
   for (const result of results) {
     if (result.status === "rejected") errors.push(String(result.reason));
-    else if (count++) addPane(repair(result.value));
-    else showChat(repair(result.value));
+    else if (count++) addPane(result.value);
+    else showChat(result.value);
   }
   const last = paneOf(lastActive);
   if (last) activate(last);
@@ -1058,7 +1116,7 @@ async function start() {
   await listenForProjects((path) => openProject(path)).catch((err) => note(active.chat, String(err), true));
 
   if (await invoke<boolean>("has_api_key")) await loadModels();
-  else showKeyPanel(true);
+  else if (active.chat.agents.some(a => a.model.id !== codex.id)) showKeyPanel(true);
 }
 
 start().catch((err) => note(active.chat, String(err), true));

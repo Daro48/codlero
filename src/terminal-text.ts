@@ -28,6 +28,33 @@ export function lastLines(rows: Rows, count: number): string {
   return shorten(lines.reverse().join("\n"));
 }
 
+const PREVIEW_LINES = 5;
+const PREVIEW_WIDTH = 120;
+
+const splitLines = (text: string) => text.split(/\r\n|\r|\n/);
+
+/** Entfernt einen Umbruch ganz am Ende, er würde den Befehl beim Einfügen sofort ausführen. */
+export function withoutLastBreak(text: string): string {
+  return text.replace(/(?:\r\n|\r|\n)$/, "");
+}
+
+export function countLines(text: string): number {
+  return splitLines(text).length;
+}
+
+/** Die ersten Zeilen zum Ansehen vor dem Einfügen. Steuerzeichen werden sichtbar, etwa ␛ für Escape. */
+export function previewText(text: string): string {
+  const lines = splitLines(text);
+  const shown = lines.slice(0, PREVIEW_LINES).map((line) => {
+    // Ein Zeichen kann aus zwei Teilen bestehen, deshalb nicht direkt am Text schneiden.
+    const chars = [...line.slice(0, 2 * PREVIEW_WIDTH + 2)];
+    const start = chars.slice(0, PREVIEW_WIDTH).join("") + (chars.length > PREVIEW_WIDTH ? " …" : "");
+    return start.replace(/[\0-\x08\x0b-\x1f]/g, (char) => String.fromCharCode(0x2400 + char.charCodeAt(0)));
+  });
+  if (lines.length > PREVIEW_LINES) shown.push("…");
+  return shown.join("\n");
+}
+
 /** Kürzt am Anfang, denn das Neueste steht unten. */
 function shorten(text: string): string {
   if (text.length <= MAX_TEXT) return text;

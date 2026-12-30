@@ -1,18 +1,32 @@
 /// <reference types="vite/client" />
 import { invoke } from "@tauri-apps/api/core";
 import "./approvals.css";
-import { type ApprovalRequest, type Description, type Detail, announcement, chatOf, describeRequest } from "./approvals-text.ts";
+import {
+  type Answer,
+  type ApprovalRequest,
+  type Description,
+  type Detail,
+  announcement,
+  changeLabel,
+  chatOf,
+  countChanges,
+  describeRequest,
+  fileOf,
+  isRisky,
+  rejection,
+} from "./approvals-text.ts";
 import { button, make } from "./view.ts";
 
 export type { ApprovalRequest } from "./approvals-text.ts";
-
-type Answer = { decision: "allow" } | { decision: "reject"; reason?: string };
 
 type Item = {
   agent: string;
   requestId: string;
   node: HTMLElement;
+  /** „Erlauben“ steht vorn, daran erkennt allowAll, ob schon eine Antwort unterwegs ist. */
   buttons: HTMLButtonElement[];
+  /** Das Eingabefeld für den Grund einer Ablehnung. */
+  field: HTMLInputElement;
   error: HTMLElement;
   /** Wird gerade von selbst erlaubt und erscheint nur, falls das nicht klappt. */
   automatic: boolean;
@@ -37,12 +51,29 @@ const GUARD = 500;
 
 const keyOf = (agent: string, requestId: string) => `${agent}\n${requestId}`;
 
-function renderDetail(detail: Detail): HTMLElement {
-  if (detail.type === "line") {
-    const node = make("p", "approval-line");
-    node.append(make("span", "approval-name", `${detail.label}: `), make("span", "approval-value", detail.text));
-    return node;
+/**
+ * Verschluckt die Wiederholungen einer gehaltenen Entertaste bis zum nächsten echten Tastendruck. Nach
+ * der letzten Antwort liegt der Fokus im Nachrichtenfeld, dort würden sie sonst den Chat senden.
+ */
+function stopHeldEnter(event: KeyboardEvent) {
+  if (event.key === "Enter" && event.repeat) {
+    event.preventDefault();
+    event.stopPropagation();
+  } else {
+    window.removeEventListener("keydown", stopHeldEnter, true);
   }
+}
+
+function renderLine(label: string, ...value: (Node | string)[]): HTMLElement {
+  const node = make("p", "approval-line");
+  const text = make("span", "approval-value");
+  text.append(...value);
+  node.append(make("span", "approval-name", `${label}: `), text);
+  return node;
+}
+
+function renderDetail(detail: Detail): HTMLElement {
+  if (detail.type === "line") return renderLine(detail.label, detail.text);
   const node = make("pre", "approval-code");
   // Ohne Fokus ließe sich das Feld mit der Tastatur nicht scrollen.
   node.tabIndex = 0;
@@ -50,6 +81,29 @@ function renderDetail(detail: Detail): HTMLElement {
   node.setAttribute("aria-label", detail.label);
   if (detail.type === "code") node.textContent = detail.text;
   else node.append(...detail.lines.map(({ kind, text }) => make("span", `approval-${kind}`, `${text}\n`)));
+  return node;
+}
+
+function renderDetails(request: ApprovalRequest, details: Detail[]): HTMLElement[] {
+  const file = fileOf(request);
+  return details.map((detail, index) =>
+    // Der Pfad steht immer in der ersten Zeile. Fehlt etwas, steht dort stattdessen JSON.
+    file && index === 0 && detail.type === "line"
+      ? renderLine(detail.label, file.folder, make("strong", "approval-file", file.name))
+      : renderDetail(detail),
+  );
+}
+
+/** Der Umfang einer Änderung, etwa „+12 −3“. */
+function renderCount({ details, truncated }: Description): HTMLElement | null {
+  const diff = details.find((detail) => detail.type === "diff");
+  if (!diff) return null;
+  const count = countChanges(diff.lines);
+  const node = make("span", "approval-size", truncated ? "mindestens " : "");
+  node.append(make("span", "approval-plus", `+${count.added}`), " ", make("span", "approval-minus", `−${count.removed}`));
+  node.setAttribute("role", "img");
+  node.setAttribute("aria-label", changeLabel(count, truncated));
+  node.title = changeLabel(count, truncated);
   return node;
 }
 
@@ -127,11 +181,17 @@ export function createApprovals(context: { agentLabel: (agent: string) => string
     if (items.delete(keyOf(item.agent, item.requestId))) leaving.add(item);
   }
 
+  function lock(item: Item, locked: boolean) {
+    for (const node of item.buttons) node.disabled = locked;
+    // Nicht disabled: Ohne Fokus im Feld würde ein weiteres Enter den Chat senden.
+    item.field.readOnly = locked;
+  }
+
   async function send(item: Item, answer: Answer) {
     const { agent, requestId } = item;
     const chatId = chatOf(agent);
     item.error.hidden = true;
-    for (const node of item.buttons) node.disabled = true;
+    lock(item, true);
     try {
       await invoke("answer_agent", { agent, requestId, answer });
       update(chatId, () => remove(item));
@@ -141,7 +201,7 @@ export function createApprovals(context: { agentLabel: (agent: string) => string
         item.automatic = false;
         item.error.textContent = `Die Antwort kam nicht an: ${err instanceof Error ? err.message : err}`;
         item.error.hidden = false;
-        for (const node of item.buttons) node.disabled = false;
+        lock(item, false);
       });
       if (item.focused && document.activeElement === document.body) item.node.focus();
       item.focused = false;
@@ -155,24 +215,24 @@ export function createApprovals(context: { agentLabel: (agent: string) => string
     }
   }
 
-  function createItem(agent: string, requestId: string, description: Description): Item {
+  function createItem(agent: string, requestId: string, request: ApprovalRequest, description: Description): Item {
     const label = context.agentLabel(agent);
-    const node = make("article", "approval-card");
+    const risky = isRisky(request);
+    const node = make("article", risky ? "approval-card approval-risky" : "approval-card");
     node.tabIndex = -1;
-    node.setAttribute("aria-label", [label, description.title].filter(Boolean).join(": "));
+    node.setAttribute("aria-label", [label, risky ? "Riskant" : "", description.title].filter(Boolean).join(": "));
 
     const head = make("div", "approval-head");
+    if (risky) head.append(make("span", "approval-risk", "Riskant"));
     head.append(make("strong", "", description.title));
     if (label) head.append(make("span", "approval-agent", label));
-    node.append(head, ...description.details.map(renderDetail));
+    const size = renderCount(description);
+    if (size) head.append(size);
+    node.append(head, ...renderDetails(request, description.details));
     if (description.truncated) {
       node.append(make("p", "approval-warning", "Gekürzt: Der Inhalt ist sehr lang, du siehst hier nur den Anfang."));
     }
-    if (description.reason) {
-      const reason = make("p", "approval-line");
-      reason.append(make("span", "approval-name", "Grund: "), make("span", "approval-value", description.reason));
-      node.append(reason);
-    }
+    if (description.reason) node.append(renderLine("Grund", description.reason));
 
     const error = make("p", "approval-error");
     error.setAttribute("role", "alert");
@@ -181,21 +241,65 @@ export function createApprovals(context: { agentLabel: (agent: string) => string
     const choose = (choice: () => void) => () => {
       if (performance.now() < item.readyAt) return;
       item.focused = node.contains(document.activeElement);
+      window.addEventListener("keydown", stopHeldEnter, true);
       choice();
     };
+
+    const showForm = (open: boolean) => {
+      form.hidden = !open;
+      explain.setAttribute("aria-expanded", String(open));
+      // Die Karten darüber verschieben sich, und ein Doppelklick soll das Feld nicht gleich wieder schließen.
+      for (const other of waitingIn(chatOf(agent))) other.readyAt = performance.now() + GUARD;
+      (open ? field : explain).focus();
+    };
+    /** Ein Grund, der sichtbar im Feld steht, geht mit, egal welcher Knopf ablehnt. */
+    const refuse = choose(() => {
+      if (!form.hidden) field.focus();
+      void send(item, rejection(form.hidden ? "" : field.value));
+    });
+
     const allow = button("Erlauben", "primary", choose(() => void send(item, { decision: "allow" })));
-    const reject = button("Ablehnen", "", choose(() => void send(item, { decision: "reject" })));
+    const reject = button("Ablehnen", "", refuse);
+    const explain = button("Mit Grund ablehnen", "quiet approval-explain", choose(() => showForm(form.hidden === true)));
+    explain.setAttribute("aria-expanded", "false");
     const all = button("Alles für diesen Auftrag erlauben", "quiet approval-all", choose(() => allowAll(chatOf(agent))));
     all.title = "Bis der Auftrag endet, fragt in diesem Chat kein Agent mehr nach. Auch die wartenden Anfragen werden erlaubt.";
+
+    const field = make("input");
+    field.type = "text";
+    field.autocomplete = "off";
+    const fieldLabel = make("label", "", "Grund für die Ablehnung (optional)");
+    fieldLabel.append(field);
+    const submit = button("Ablehnung senden", "", refuse);
+    const form = make("div", "approval-form");
+    form.hidden = true;
+    form.append(fieldLabel, submit);
+    field.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      if (!event.repeat && !field.readOnly) refuse();
+    });
+    form.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      // Sonst schließt main.ts mit derselben Taste noch einen anderen Bereich.
+      event.preventDefault();
+      event.stopPropagation();
+      if (!field.readOnly) showForm(false);
+    });
+
+    const choices = make("div", "approval-choices");
+    choices.append(allow, reject, explain);
     const row = make("div", "approval-actions");
-    row.append(allow, reject, all);
-    node.append(error, row);
+    row.append(choices, all);
+    // Das Feld steht über den Knöpfen, damit sie beim Aufklappen an ihrer Stelle bleiben.
+    node.append(form, error, row);
 
     const item: Item = {
       agent,
       requestId,
       node,
-      buttons: [allow, reject, all],
+      buttons: [allow, reject, all, explain, submit],
+      field,
       error,
       automatic: false,
       focused: false,
@@ -211,7 +315,7 @@ export function createApprovals(context: { agentLabel: (agent: string) => string
       if (items.has(key)) return;
       const chatId = chatOf(agent);
       const description = describeRequest(request);
-      const item = createItem(agent, requestId, description);
+      const item = createItem(agent, requestId, request, description);
       if (allowed.has(chatId)) {
         item.automatic = true;
         items.set(key, item);
