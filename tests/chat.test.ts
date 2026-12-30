@@ -113,6 +113,7 @@ test("ein einzelner Agent erfährt nur von einem anderen Chat, wenn einer arbeit
   const prompt = soloPrompt("Baue eine Uhr", true);
   assert.match(prompt, /^Baue eine Uhr\n/);
   assert.match(prompt, /anderer Chat ändert hier gleichzeitig Dateien/);
+  assert.match(prompt, /check_team[\s\S]*share_plan[\s\S]*send_message/);
   assert.match(prompt, /direkt vor dem Ändern neu/);
   assert.match(prompt, /fremde Änderungen nicht zurück/);
   assert.match(prompt, /reset, checkout, stash, clean/);

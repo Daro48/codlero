@@ -224,6 +224,9 @@ struct SendRequest {
     worker: Option<Worker>,
     resume_id: Option<String>,
     read_only: bool,
+    /// Name und Auftrag, unter denen die anderen Agenten im Projekt diesen hier sehen.
+    title: String,
+    task: String,
 }
 
 #[tauri::command]
@@ -233,6 +236,7 @@ async fn send_message(
     request: SendRequest,
 ) -> Result<(), String> {
     let chat_id = check_id(&request.chat_id)?;
+    let project = project_dir(&app, &request.project_path)?;
     let (agent, cwd) = match &request.worker {
         Some(Worker { plan_id, agent_id }) => {
             let round = round(&app, &request.project_path, chat_id, plan_id)?;
@@ -242,10 +246,7 @@ async fn send_message(
             }
             (format!("{chat_id}:{plan_id}:{agent_id}"), cwd)
         }
-        None => {
-            let project = checked_project(&app, &request.project_path)?;
-            (format!("{chat_id}:lead"), PathBuf::from(project.path))
-        }
+        None => (format!("{chat_id}:lead"), project.clone()),
     };
     let chats = chats_dir(&app)?;
     let images = request
@@ -260,6 +261,9 @@ async fn send_message(
             "type": "send",
             "agent": agent,
             "cwd": cwd,
+            "project": project,
+            "title": request.title,
+            "task": request.task,
             "apiKey": load_key()?,
             "model": request.model,
             "text": request.text,

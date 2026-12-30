@@ -32,7 +32,15 @@ Mit `approval` fragt ein Agent um Erlaubnis, mit `terminal` nach der Ausgabe des
 5. Fertige Arbeit wird nacheinander als offene Änderungen in den Projektordner übernommen, ohne Commit. Bei einem Konflikt, auch mit eigenen offenen Änderungen, bleibt der Projektordner unverändert und die Arbeit auf ihrem Branch. Abgebrochene Arbeit bleibt ebenfalls dort.
 6. Der Koordinator erfährt das Ergebnis mit der nächsten Nachricht.
 
-**Mehrere Chats** dürfen gleichzeitig im selben Projekt arbeiten. Einzelne Agenten teilen sich dabei den Projektordner und können sich in die Quere kommen, wenn sie dieselbe Datei ändern. Git-Schritte wie Sichern und Zusammenführen laufen nacheinander.
+**Mehrere Chats** dürfen gleichzeitig im selben Projekt arbeiten. Einzelne Agenten teilen sich dabei den Projektordner. Git-Schritte wie Sichern und Zusammenführen laufen nacheinander.
+
+**Absprache:** Damit sich die Agenten nicht im Weg stehen, führt der Hilfsprozess eine gemeinsame Übersicht (`sidecar/team.mjs`).
+
+- `check_team` zeigt, wer im Projekt woran arbeitet und welche Dateien er ändert. `share_plan` kündigt das eigene Vorhaben an, `send_message` schreibt anderen. Nachrichten stehen auch im Chat.
+- Neuigkeiten kommen mit dem Ergebnis des nächsten eigenen Werkzeugs an, denn das SDK stellt einem lokalen Agenten während eines Auftrags nichts zu. Wer gerade nur liest oder Befehle ausführt, erfährt sie also etwas später.
+- Arbeitet schon ein anderer an einer Datei, lehnt `edit_file` den ersten Versuch ab und nennt ihn. Mit `shared` ändert der Agent danach trotzdem seine Stelle. Ganz ersetzen oder mit dem Löschwerkzeug entfernen lässt sich eine solche Datei nicht.
+- Änderungen an derselben Datei laufen auch über mehrere Chats nacheinander. Mit dem Ende eines Auftrags sind seine Dateien wieder frei.
+- Was ein Agent über einen Befehl im Terminal ändert, erfasst die Übersicht nicht.
 
 ## Chats nebeneinander
 

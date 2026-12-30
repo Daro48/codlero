@@ -66,7 +66,7 @@ const CHAT_STORAGE = "codlero.chat";
 const PANES_STORAGE = "codlero.panes";
 const SAVE_DELAY = 400;
 const PANES_FULL = `Mehr als ${MAX_PANES} Chats passen nicht nebeneinander`;
-const PARALLEL_NOTE = "Ein anderer Chat arbeitet gerade im selben Projekt.";
+const PARALLEL_NOTE = "Ein anderer Chat arbeitet gerade im selben Projekt. Die Agenten sprechen sich ab.";
 
 function element<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -603,7 +603,15 @@ function projectIsBusy(chat: Chat): boolean {
 /** Schickt einen Auftrag ab. Wurde inzwischen abgebrochen, holt es das Abbrechen nach. */
 async function dispatch(chat: Chat, run: Run, key: string, request: Record<string, unknown>) {
   await invoke("send_message", {
-    request: { chatId: chat.id, projectPath: chat.projectPath, resumeId: null, worker: null, readOnly: false, ...request },
+    request: {
+      chatId: chat.id,
+      projectPath: chat.projectPath,
+      resumeId: null,
+      worker: null,
+      readOnly: false,
+      title: chat.title,
+      ...request,
+    },
   });
   if (run.cancelled) await invoke("cancel_agent", { agent: key });
 }
@@ -665,6 +673,7 @@ async function sendMessage(pane: Pane) {
       model: { id, params },
       resumeId: chat.leadSession,
       readOnly: team,
+      task: goal,
     });
   } catch (err) {
     putBackText(chat, text);
@@ -739,6 +748,8 @@ async function startPlan(chat: Chat, plan: PlanEntry) {
         images: plan.images ?? [],
         model: { id, params },
         worker: { planId: plan.id, agentId: task.agent },
+        title: `${chat.title}, ${agentName(task.agent)}`,
+        task: task.title,
       });
     } catch (err) {
       run.waiting.delete(key);

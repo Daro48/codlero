@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { describeError } from "./errors.mjs";
 import { GIT_REJECTION, changesHistory } from "./git-guard.mjs";
+import { createBoard } from "./team.mjs";
 import { createTerminalTools } from "./terminal-tool.mjs";
 
 /**
@@ -12,9 +13,16 @@ import { createTerminalTools } from "./terminal-tool.mjs";
  *   agent: string, cwd: string, apiKey: string, model: Model, text: string,
  *   images?: { data: string, mimeType: string }[],
  *   resumeId?: string | null, readOnly?: boolean, once?: boolean,
- * }} SendCommand
+ *   project?: string, title?: string, task?: string,
+ * }} SendCommand `project`, `title` und `task` sehen die anderen Agenten im selben Projekt.
  * @typedef {{ agent: any, cwd: string, config: string }} Session
- * @typedef {{ run: any, cancelled: boolean }} Turn
+ * @typedef {{ run: any, cancelled: boolean, over: AbortController }} Turn `over` meldet, dass der Auftrag vorbei ist.
+ * @typedef {{
+ *   claim: (path: string, how: { whole: boolean, shared: boolean }) => string,
+ *   changed: (path: string) => void,
+ *   over: () => AbortSignal | undefined,
+ *   queues: Map<string, Promise<unknown>>,
+ * }} Shared Was sich alle Agenten beim Ändern von Dateien teilen.
  * @typedef {{ kind: "approved" } | { kind: "rejected", reason: string }} Decision
  * @typedef {(request: Record<string, any>, signal?: AbortSignal) => Promise<Decision>} Approve
  */
@@ -154,22 +162,35 @@ function textArgument(value, name) {
 }
 
 /**
+ * Wartet, bis eine fremde Änderung fertig ist, aber nicht länger als der eigene Auftrag dauert.
+ * @param {Promise<unknown>} other
+ * @param {AbortSignal} signal
+ */
+function waitFor(other, signal) {
+  return new Promise((done, fail) => {
+    const stop = () => fail(new Error("Der Auftrag wurde beendet, bevor die Datei frei war."));
+    if (signal.aborted) return stop();
+    signal.addEventListener("abort", stop, { once: true });
+    void other.then(done, done).finally(() => signal.removeEventListener("abort", stop));
+  });
+}
+
+/**
  * Werkzeuge, mit denen der Agent Dateien anlegt und ändert. Sie schreiben erst, wenn `approve`
  * zustimmt. Fehler gibt das SDK als Text an den Agenten weiter.
  *
  * @param {string} cwd
  * @param {Approve} approve
+ * @param {Shared} shared
  */
-function createEditTools(cwd, approve) {
-  /** Änderungen an derselben Datei laufen nacheinander, sonst überholt eine die andere beim Warten. */
-  const queues = new Map();
-
+function createEditTools(cwd, approve, { claim, changed, over, queues }) {
   /**
    * @param {unknown} name
    * @param {AbortSignal | undefined} signal
+   * @param {{ whole?: boolean, shared?: boolean }} how `whole` ersetzt den ganzen Inhalt.
    * @param {(before: string | null) => string} edit
    */
-  function change(name, signal, edit) {
+  function change(name, signal, { whole = false, shared = false }, edit) {
     if (!textArgument(name, "path").trim()) throw new Error("path ist leer.");
     const path = resolve(cwd, String(name));
     const work = async () => {
@@ -178,14 +199,16 @@ function createEditTools(cwd, approve) {
       if (after === before) return "Die Datei hat schon diesen Inhalt.";
 
       const isNewFile = before === null;
+      const busy = claim(path, { whole: whole && !isNewFile, shared });
       const way = relative(cwd, path);
       const outside = /^\.\.([\\/]|$)/.test(way) || isAbsolute(way);
+      const reason = outside ? "Die Datei liegt außerhalb des Projektordners." : busy;
       const request = {
         kind: "write",
         path,
         isNewFile,
         diff: isNewFile ? after : diffOf(before, after),
-        ...(outside ? { reason: "Die Datei liegt außerhalb des Projektordners." } : {}),
+        ...(reason ? { reason } : {}),
       };
       const decision = await approve(request, signal);
       if (decision.kind !== "approved") throw new Error(decision.reason);
@@ -197,12 +220,18 @@ function createEditTools(cwd, approve) {
       signal?.throwIfAborted();
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, after);
+      changed(path);
       return isNewFile ? `${path} wurde angelegt.` : `${path} wurde geändert.`;
     };
     // Windows unterscheidet in Pfaden keine Groß- und Kleinschreibung.
     const key = path.toLowerCase();
-    const result = (queues.get(key) ?? Promise.resolve()).then(work);
-    queues.set(key, result.catch(() => {}));
+    const previous = queues.get(key) ?? Promise.resolve();
+    const signals = [signal, over()].filter((one) => one !== undefined);
+    const result = waitFor(previous, AbortSignal.any(signals)).then(work);
+    const settled = Promise.allSettled([previous, result]).then(() => {
+      if (queues.get(key) === settled) queues.delete(key);
+    });
+    queues.set(key, settled);
     return result;
   }
 
@@ -222,13 +251,17 @@ function createEditTools(cwd, approve) {
           },
           new_text: { type: "string", description: "Was stattdessen dort stehen soll" },
           replace_all: { type: "boolean", description: "Alle Vorkommen ersetzen statt genau eins" },
+          shared: {
+            type: "boolean",
+            description: "Nur setzen, wenn das Werkzeug gemeldet hat, dass auch ein anderer Agent an der Datei arbeitet, und die Änderung trotzdem jetzt nötig ist",
+          },
         },
         required: ["path", "old_text", "new_text"],
       },
       annotations,
       /** @param {Record<string, unknown>} args @param {{ signal?: AbortSignal }} [context] */
       execute: async (args, context) =>
-        change(args.path, context?.signal, (before) => {
+        change(args.path, context?.signal, { shared: args.shared === true }, (before) => {
           if (before === null) throw new Error("Die Datei gibt es nicht. Lege sie mit write_file an.");
           const oldText = withLineEndings(before, textArgument(args.old_text, "old_text"));
           const newText = withLineEndings(before, textArgument(args.new_text, "new_text"));
@@ -252,7 +285,9 @@ function createEditTools(cwd, approve) {
       annotations,
       /** @param {Record<string, unknown>} args @param {{ signal?: AbortSignal }} [context] */
       execute: async (args, context) =>
-        change(args.path, context?.signal, (before) => withLineEndings(before, textArgument(args.content, "content"))),
+        change(args.path, context?.signal, { whole: true }, (before) =>
+          withLineEndings(before, textArgument(args.content, "content")),
+        ),
     },
   };
 }
@@ -280,6 +315,13 @@ export function createHost({ sdk, emit }) {
    * @type {Map<string, Promise<Decision>>}
    */
   const deciding = new Map();
+  const board = createBoard({ emit });
+  /**
+   * Änderungen an derselben Datei laufen nacheinander, auch aus verschiedenen Chats. Sonst überholt
+   * eine die andere, während sie auf die Erlaubnis wartet.
+   * @type {Map<string, Promise<unknown>>}
+   */
+  const queues = new Map();
 
   /**
    * Fragt den Nutzer und wartet beliebig lange auf seine Antwort. `undefined` heißt, die Anfrage
@@ -337,6 +379,13 @@ export function createHost({ sdk, emit }) {
     // Vor der Nachfrage, damit auch „Alles für diesen Auftrag erlauben“ daran nichts ändert.
     if (request.kind === "shell" && changesHistory(request.command)) {
       return { kind: "rejected", reason: GIT_REJECTION };
+    }
+    if (request.kind === "delete") {
+      try {
+        board.claim(agent, request.path, { whole: true });
+      } catch (err) {
+        return { kind: "rejected", reason: /** @type {Error} */ (err).message };
+      }
     }
     const tooLong = typeof request.diff === "string" && request.diff.length > MAX_DIFF_LENGTH;
     const shown = tooLong ? { ...request, diff: request.diff.slice(0, MAX_DIFF_LENGTH), truncated: true } : request;
@@ -397,7 +446,13 @@ export function createHost({ sdk, emit }) {
       const answer = /** @type {any} */ (await ask(key, { type: "terminal", lines }, signal));
       return { text: typeof answer?.text === "string" ? answer.text : null };
     });
-    const editTools = createEditTools(cwd, (request, signal) => approve(key, request, signal));
+    const editTools = createEditTools(cwd, (request, signal) => approve(key, request, signal), {
+      claim: (path, how) => board.claim(key, path, how),
+      changed: (path) => board.changed(key, path),
+      over: () => active.get(key)?.over.signal,
+      queues,
+    });
+    const teamTools = board.tools(key, { readOnly });
     const options = {
       apiKey,
       model,
@@ -407,7 +462,7 @@ export function createHost({ sdk, emit }) {
         // autoReview darf hier nicht stehen, sonst entscheidet das SDK selbst, statt zu fragen.
         /** @param {Record<string, any>} request @param {{ signal?: AbortSignal }} [context] */
         onToolApproval: (request, context) => approve(key, request, context?.signal),
-        customTools: readOnly ? terminalTools : { ...terminalTools, ...editTools },
+        customTools: board.withNews(key, { ...terminalTools, ...teamTools, ...(readOnly ? {} : editTools) }),
       },
     };
     let agent;
@@ -495,12 +550,15 @@ export function createHost({ sdk, emit }) {
     }
 
     /** @type {Turn} */
-    const turn = { run: undefined, cancelled: false };
+    const turn = { run: undefined, cancelled: false, over: new AbortController() };
     active.set(key, turn);
+    board.join(command);
     emit({ type: "started", agent: key });
 
     const outcome = await runTurn(command, turn);
+    turn.over.abort();
     withdrawAll(key);
+    board.leave(key);
     if (command.once) {
       // Erst schließen, dann melden: Danach wird der Arbeitsordner des Agenten gelöscht.
       await closeSession(key).catch((err) => console.error("Schließen fehlgeschlagen:", err));
@@ -514,6 +572,9 @@ export function createHost({ sdk, emit }) {
     const turn = active.get(key);
     if (!turn) return;
     turn.cancelled = true;
+    turn.over.abort();
+    // Beendet auch ein Warten auf Nachrichten.
+    board.leave(key);
     // Zuerst, denn das Abbrechen wartet vielleicht auf einen Vorgang, der selbst auf den Nutzer wartet.
     withdrawAll(key);
     if (turn.run) await turn.run.cancel();

@@ -23,10 +23,17 @@ export function soloPrompt(goal: string, parallel: boolean): string {
 ---
 
 Hinweis der App: ${NO_COMMIT}`;
-  if (!parallel) return prompt;
+  if (!parallel) {
+    return `${prompt} Beginnen währenddessen weitere Chats im selben Ordner, melden es dir deine Werkzeuge. Sprich dich dann mit check_team, share_plan und send_message ab.`;
+  }
   return `${prompt}
 
-Ein anderer Chat ändert hier gleichzeitig Dateien.
+Ein anderer Chat ändert hier gleichzeitig Dateien. Sprecht euch ab, damit ihr euch nicht im Weg steht:
+- Sieh zuerst mit check_team nach, wer woran arbeitet.
+- Sag mit share_plan, was du vorhast und welche Dateien du brauchst, bevor du etwas änderst.
+- Beginne mit dem, woran sonst niemand arbeitet. Brauchst du dieselbe Datei, ändere nur deine Stelle.
+- Schreib mit send_message, wenn du etwas änderst, das andere benutzen, zum Beispiel einen Funktionsnamen.
+- Scheitern Tests oder Build an Dateien eines anderen, repariere sie nicht. Frag ihn oder prüfe später noch einmal.
 - Lies jede Datei direkt vor dem Ändern neu.
 - Nimm fremde Änderungen nicht zurück, auch wenn sie unerwartet sind.
 - Nutze keine Git-Befehle, die den Arbeitsstand verändern (reset, checkout, stash, clean).`;
@@ -53,6 +60,7 @@ Sieh dir das Projekt an, soweit nötig. Teile die Arbeit dann so auf, dass alle 
 - Jeder Agent arbeitet in einer eigenen Kopie des Projekts und sieht die Änderungen der anderen nicht.
 - Zwei Agenten dürfen nicht dieselbe Datei ändern, sonst entstehen Konflikte beim Zusammenführen.
 - Lege gemeinsame Schnittstellen (Dateinamen, Funktionen, Datenformate) in den Aufgaben genau fest.
+- Sieh mit check_team nach, ob im Projekt noch andere Chats arbeiten. Plane möglichst um ihre Dateien herum.
 - Ist die Arbeit zu klein zum Aufteilen, gib nur einem Agenten eine Aufgabe.
 - Plane kein Committen und kein Pushen ein. Das entscheidet und macht allein der Entwickler.
 
@@ -81,7 +89,7 @@ ${plan.images?.length ? "\nZum Gesamtziel gehören die angehängten Bilder.\n" :
 Deine Aufgabe: ${task.title}
 ${task.instructions}
 ${others ? `\nDie anderen erledigen gleichzeitig:\n${others}\n` : ""}
-Bleib bei deiner Aufgabe und ändere keine Dateien, die zu den anderen gehören. Arbeite nur in deinem aktuellen Ordner. ${NO_COMMIT} Das Zusammenführen übernimmt die App. Fasse am Ende kurz zusammen, was du gemacht hast.`;
+Bleib bei deiner Aufgabe und ändere keine Dateien, die zu den anderen gehören. Arbeite nur in deinem aktuellen Ordner. Weichst du von einer vereinbarten Schnittstelle ab oder brauchst du etwas von den anderen, schreib ihnen mit send_message. ${NO_COMMIT} Das Zusammenführen übernimmt die App. Fasse am Ende kurz zusammen, was du gemacht hast.`;
 }
 
 /**
