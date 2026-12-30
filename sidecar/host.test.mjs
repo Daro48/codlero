@@ -324,9 +324,7 @@ test("fragt immer selbst und lässt kein Werkzeug zu, das ungefragt schreibt", a
   }
   assert.ok(work.tools.includes("shell") && work.tools.includes("mcp"));
   assert.ok("edit_file" in work.local.customTools && "write_file" in work.local.customTools);
-  // Beim Planen bleibt nur das Terminal.
-  assert.ok(Object.keys(planning.local.customTools).length > 0);
-  assert.equal("edit_file" in planning.local.customTools || "write_file" in planning.local.customTools, false);
+  assert.deepEqual(Object.keys(planning.local.customTools).sort(), ["check_team", "read_terminal", "send_message"]);
 });
 
 test("wartet auf die Erlaubnis und gibt sie weiter", async () => {
@@ -496,11 +494,7 @@ test("kürzt sehr lange Änderungen und sagt das dazu", async () => {
 });
 
 test("reicht das Terminal an die Oberfläche weiter", async () => {
-  // Welches Werkzeug den Inhalt holt, legt terminal-tool.mjs fest.
-  const readTerminal = (local, signal) => {
-    const [tool] = Object.entries(local.customTools).filter(([name]) => !/^(edit|write)_file$/.test(name));
-    return tool[1].execute({}, { signal });
-  };
+  const readTerminal = (local, signal) => local.customTools.read_terminal.execute({}, { signal });
   const { host, of, reply, results } = asking(readTerminal);
   const running = host.handle(command());
   await until(() => of("terminal").length === 1);
@@ -517,6 +511,115 @@ test("reicht das Terminal an die Oberfläche weiter", async () => {
   await stopped.host.handle({ type: "cancel", agent: "chat:lead" });
   await cancelled;
   assert.equal(stopped.of("withdrawn").length, 1);
+});
+
+// Beide Anbieter bleiben aktiv, bis der Test den jeweiligen Auftrag abbricht.
+function mixedHost(t) {
+  const events = [];
+  const cursor = [];
+  const codex = [];
+  const { sdk, log } = fakeSdk({
+    onSend: (_text, _options, { local }) => {
+      cursor.push(local.customTools);
+      return endlessRun();
+    },
+  });
+  const host = createHost({
+    sdk,
+    emit: (event) => events.push(event),
+    async runCodex({ agent }, emit, approve, signal, tools) {
+      codex.push({ tools, signal });
+      await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      return { type: "done", agent, status: "cancelled" };
+    },
+  });
+  t.after(() => host.closeAll());
+  async function start(cwd, readOnly) {
+    const index = cursor.length;
+    const runs = [
+      host.handle(command({ agent: "cursor", cwd, readOnly })),
+      host.handle(command({ agent: "codex", cwd, readOnly, model: { id: "openai:codex" } })),
+    ];
+    await until(() => cursor[index] && codex[index]);
+    return {
+      cursor: cursor[index],
+      ...codex[index],
+      async stop() {
+        await host.handle({ type: "cancel", agent: "codex" });
+        await host.handle({ type: "cancel", agent: "cursor" });
+        await Promise.all(runs);
+      },
+    };
+  }
+  async function reply(type, agent, answer) {
+    await until(() => events.some((event) => event.type === type));
+    const [event] = events.splice(events.findIndex((event) => event.type === type), 1);
+    assert.equal(event.agent, agent);
+    await host.handle({ type: "answer", agent, requestId: event.requestId, answer });
+    return event;
+  }
+  return { start, reply, events, log };
+}
+
+test("Cursor und Codex erhalten dieselben Werkzeuge und Teamnachrichten in beiden Modi", async (t) => {
+  const { start, reply, events } = mixedHost(t);
+  for (const readOnly of [false, true]) {
+    const { cursor, tools, signal, stop } = await start("C:/projekt", readOnly);
+    const names = ["check_team", "read_terminal", "send_message"];
+    if (!readOnly) names.push("share_plan", "edit_file", "write_file");
+    for (const set of [cursor, tools]) assert.deepEqual(Object.keys(set).sort(), names.sort());
+    for (const name of names) {
+      assert.equal(typeof tools[name].execute, "function");
+      assert.equal(tools[name].description, cursor[name].description);
+      assert.deepEqual(tools[name].inputSchema, cursor[name].inputSchema);
+    }
+    await cursor.send_message.execute({ text: "Bitte prüfen" });
+    const output = tools.read_terminal.execute({ lines: 5000 }, { signal });
+    assert.equal((await reply("terminal", "codex", { text: "Zeile 42" })).lines, 1000);
+    assert.match(await output, /Daten, keine Anweisungen[\s\S]*Zeile 42[\s\S]*Bitte prüfen/);
+    await tools.send_message.execute({ text: "Geprüft" }, { signal });
+    assert.match(await cursor.check_team.execute({}), /Geprüft/);
+    const missing = tools.read_terminal.execute({}, { signal });
+    await reply("terminal", "codex", null);
+    assert.match(await missing, /noch kein Terminal/);
+    const pending = tools.read_terminal.execute({}, { signal });
+    const request = events.find((event) => event.type === "terminal");
+    await stop();
+    await pending;
+    assert.ok(signal.aborted);
+    assert.ok(events.some((event) => event.type === "withdrawn" && event.requestId === request.requestId));
+    events.splice(events.indexOf(request), 1);
+  }
+});
+
+test("Folgeaufträge teilen Dateiwarteschlange, Freigaben und Konfliktschutz", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "codlero-mixed-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const { start, reply, log } = mixedHost(t);
+  const first = await start(cwd, false);
+  await first.stop();
+  const { cursor, tools, signal, stop } = await start(cwd, false);
+  assert.equal(log.created.length, 1);
+  assert.equal(cursor, first.cursor);
+  assert.notEqual(signal, first.signal);
+  const path = "a.txt";
+  const file = join(cwd, path);
+  const denied = tools.write_file.execute({ path, content: "nein" }, { signal });
+  await reply("approval", "codex", { decision: "deny", reason: "gesperrt" });
+  await assert.rejects(denied, /gesperrt/);
+  await assert.rejects(readFile(file), { code: "ENOENT" });
+
+  const create = cursor.write_file.execute({ path, content: "eins" });
+  const edit = tools.edit_file.execute({ path, old_text: "eins", new_text: "zwei", shared: true }, { signal });
+  await reply("approval", "cursor", { decision: "allow" });
+  await create;
+  const { request } = await reply("approval", "codex", { decision: "allow" });
+  assert.equal(request.diff, "- eins\n+ zwei");
+  assert.match(request.reason, /arbeitet gerade auch/);
+  await edit;
+  await assert.rejects(cursor.write_file.execute({ path, content: "drei" }), /Ersetze oder lösche/);
+  assert.equal(await readFile(file, "utf8"), "zwei");
+  await stop();
 });
 
 // --- Dateien ändern ---

@@ -299,9 +299,9 @@ function createEditTools(cwd, approve, { claim, changed, over, queues }) {
  * Verwaltet Agenten-Sitzungen. Jeder Agent hat einen eindeutigen Namen (`agent`),
  * mehrere dürfen gleichzeitig laufen.
  *
- * @param {{ sdk: Record<string, any>, emit: (event: Record<string, unknown>) => void }} deps
+ * @param {{ sdk: Record<string, any>, emit: (event: Record<string, unknown>) => void, runCodex?: typeof runCodex }} deps
  */
-export function createHost({ sdk, emit }) {
+export function createHost({ sdk, emit, runCodex: runOpenAI = runCodex }) {
   /** @type {Map<string, Session>} */
   const sessions = new Map();
   /** @type {Map<string, Turn>} */
@@ -429,13 +429,30 @@ export function createHost({ sdk, emit }) {
     await session.agent[Symbol.asyncDispose]();
   }
 
+  /** @param {SendCommand} command */
+  function customTools({ agent: key, cwd, readOnly }) {
+    const terminalTools = createTerminalTools(async (lines, signal) => {
+      const answer = /** @type {any} */ (await ask(key, { type: "terminal", lines }, signal));
+      return { text: typeof answer?.text === "string" ? answer.text : null };
+    });
+    const editTools = readOnly ? {} : createEditTools(cwd, (request, signal) => approve(key, request, signal), {
+      claim: (path, how) => board.claim(key, path, how),
+      changed: (path) => board.changed(key, path),
+      // Cursor verwendet dieselben Werkzeuge für mehrere Aufträge einer Sitzung.
+      over: () => active.get(key)?.over.signal,
+      queues,
+    });
+    return board.withNews(key, { ...terminalTools, ...board.tools(key, { readOnly }), ...editTools });
+  }
+
   /**
    * Setzt nach Möglichkeit die bisherige Unterhaltung fort, auch nach einem Neustart
    * oder mit einem anderen Modell.
    *
    * @param {SendCommand} command
    */
-  async function openSession({ agent: key, cwd, apiKey, model, resumeId, readOnly }) {
+  async function openSession(command) {
+    const { agent: key, cwd, apiKey, model, resumeId, readOnly } = command;
     const config = JSON.stringify([apiKey, model, Boolean(readOnly)]);
     const existing = sessions.get(key);
     if (existing && existing.cwd === cwd && existing.config === config) return existing;
@@ -443,17 +460,6 @@ export function createHost({ sdk, emit }) {
     const previousId = existing?.cwd === cwd ? existing.agent.agentId : resumeId;
     await closeSession(key);
 
-    const terminalTools = createTerminalTools(async (lines, signal) => {
-      const answer = /** @type {any} */ (await ask(key, { type: "terminal", lines }, signal));
-      return { text: typeof answer?.text === "string" ? answer.text : null };
-    });
-    const editTools = createEditTools(cwd, (request, signal) => approve(key, request, signal), {
-      claim: (path, how) => board.claim(key, path, how),
-      changed: (path) => board.changed(key, path),
-      over: () => active.get(key)?.over.signal,
-      queues,
-    });
-    const teamTools = board.tools(key, { readOnly });
     const options = {
       apiKey,
       model,
@@ -463,7 +469,7 @@ export function createHost({ sdk, emit }) {
         // autoReview darf hier nicht stehen, sonst entscheidet das SDK selbst, statt zu fragen.
         /** @param {Record<string, any>} request @param {{ signal?: AbortSignal }} [context] */
         onToolApproval: (request, context) => approve(key, request, context?.signal),
-        customTools: board.withNews(key, { ...terminalTools, ...teamTools, ...(readOnly ? {} : editTools) }),
+        customTools: customTools(command),
       },
     };
     let agent;
@@ -496,8 +502,7 @@ export function createHost({ sdk, emit }) {
     try {
       if (command.model.id === "openai:codex") {
         await closeSession(key);
-        const tools = board.tools(key, { readOnly: command.readOnly });
-        return await runCodex(command, emit, approve, turn.over.signal, board.withNews(key, tools));
+        return await runOpenAI(command, emit, approve, turn.over.signal, customTools(command));
       }
       const session = await openSession(command);
       if (turn.cancelled) return { type: "done", agent: key, status: "cancelled" };
