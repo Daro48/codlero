@@ -39,6 +39,7 @@ import { createApprovals } from "./approvals.ts";
 import { createChatList } from "./chat-list.ts";
 import { integrateIde } from "./ide-integration.ts";
 import { createGitPanel } from "./git-panel.ts";
+import { askEditor, askImages } from "./ask-context.ts";
 import { blockStrayDrops, forgetImages, imageGallery, putBackImages, saveImages } from "./images.ts";
 import { takeProjectToOpen } from "./open-project.ts";
 import { type Pane, createPane } from "./pane.ts";
@@ -702,7 +703,9 @@ async function sendMessage(pane: Pane) {
     // Einen Entwurf kann man schon in der Liste umbenannt haben, dann bleibt es bei dem Titel.
     const untitled = chat.title === defaultTitle;
     if (untitled && !chat.entries.some(({ kind }) => kind === "user")) chat.title = titleFrom(text);
-    const question = ask ? askPrompt(text, chat.entries) : undefined;
+    const attachments = ask ? askImages(chat.entries, images) : images;
+    const question = ask ? askPrompt(text, chat.entries, chat.leadContext,
+      await askEditor(chat.projectPath, text), attachments.map(image => image.id)) : undefined;
     add(chat, { kind: "user", text, images });
     if (!ask && parallel) note(chat, PARALLEL_NOTE);
     const view = paneOf(chat.id)?.view;
@@ -717,8 +720,8 @@ async function sendMessage(pane: Pane) {
     const switched = chat.leadSession && chat.leadSession.startsWith("codex:") !== (id === codex.id);
     if (!ask && switched) note(chat, "Anbieter gewechselt. Die neue Sitzung beginnt ohne den bisherigen Chatverlauf.");
     await dispatch(chat, run, key, {
-      text: chat.leadContext ? `${chat.leadContext}\n\n---\n\n${prompt}` : prompt,
-      images,
+      text: !ask && chat.leadContext ? `${chat.leadContext}\n\n---\n\n${prompt}` : prompt,
+      images: attachments,
       // Die Tauri-Brücke reicht das Modell als JSON unverändert weiter.
       model: ask ? { id, params, ask: true } : { id, params },
       resumeId: ask || switched ? null : chat.leadSession,

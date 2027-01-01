@@ -42,9 +42,9 @@ export function createPane(chat: Chat, approvals: ReturnType<typeof createApprov
     const enabled = askChats.has(chatId());
     ask.disabled = busy;
     ask.setAttribute("aria-pressed", String(enabled));
-    ask.title = enabled ? "Ask aktiv – nur Fragen beantworten. Zum Arbeiten ausschalten."
-      : "Ask einschalten – Fragen stellen, ohne das Projekt zu ändern";
-    message.placeholder = enabled ? "Frage stellen – keine Änderungen" : "Nachricht schreiben …";
+    ask.title = enabled ? "Ask aktiv – Projekt durchsuchen und Fragen beantworten. Zum Arbeiten ausschalten."
+      : "Ask einschalten – Projekt durchsuchen und Fragen beantworten, ohne Änderungen";
+    message.placeholder = enabled ? "Zum Projekt fragen – ohne Änderungen" : "Nachricht schreiben …";
   }
   ask.onclick = () => {
     if (askChats.has(chatId())) askChats.delete(chatId());

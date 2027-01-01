@@ -130,7 +130,7 @@ function server(t) {
     assert.equal(thread.params.sandbox, "read-only");
     assert.equal(thread.params.approvalPolicy, ask || readOnly ? "never" : "on-request");
     if (ask) {
-      assert.deepEqual(thread.params.dynamicTools.map(tool => tool.name), ["read_project"]);
+      assert.deepEqual(thread.params.dynamicTools.map(tool => tool.name), ["read_project", "list_project", "find_project", "search_project", "stat_project"]);
       assert.ok(mock.mock.calls.at(-1).arguments[1].includes("features.shell_tool=false"));
     } else if (resumeId) {
       assert.equal(thread.params.threadId, "x");

@@ -92,8 +92,12 @@ test("Cursor trennt Arbeit, Ask und erneute Arbeit", async t => {
   await writeFile(file, "alt");
   const { host, log, events } = setup({ onSend: async (text, _, options) => {
     if (text === "Überschreibe test.txt") {
-      assert.deepEqual(options.tools, ["read", "grep", "glob", "ls"]);
-      assert.deepEqual(options.local.customTools, {});
+      assert.deepEqual(options.tools, ["mcp"]);
+      assert.deepEqual(options.local.settingSources, []);
+      assert.deepEqual(options.mcpServers, {});
+      assert.match(options.systemPrompt, /gesamte Projekt/);
+      assert.deepEqual(Object.keys(options.local.customTools), ["read_project", "list_project", "find_project", "search_project", "stat_project"]);
+      assert.equal(JSON.parse(await options.local.customTools.read_project.execute({ path: "test.txt" })).text, "alt");
       const decision = await options.local.onToolApproval({ kind: "shell", command: "echo neu > test.txt" });
       if (decision.kind === "approved") await writeFile(file, "neu");
     }

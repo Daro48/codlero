@@ -1,4 +1,5 @@
 // @ts-check
+import { askInstructions, projectTools } from "./ask-reader.mjs";
 import { randomUUID } from "node:crypto";
 import { loginChatGPT, logoutChatGPT, runCodex } from "./codex.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -431,7 +432,7 @@ export function createHost({ sdk, emit, runCodex: runOpenAI = runCodex }) {
 
   /** @param {SendCommand} command */
   function customTools({ agent: key, cwd, readOnly, ask: asking }) {
-    if (asking) return {};
+    if (asking) return projectTools(cwd, active.get(key)?.over.signal);
     const terminalTools = createTerminalTools(async (lines, signal) => {
       const answer = /** @type {any} */ (await ask(key, { type: "terminal", lines }, signal));
       return { text: typeof answer?.text === "string" ? answer.text : null };
@@ -464,8 +465,10 @@ export function createHost({ sdk, emit, runCodex: runOpenAI = runCodex }) {
     const options = {
       apiKey,
       model,
-      tools: command.ask ? ["read", "grep", "glob", "ls"] : readOnly ? READ_ONLY_TOOLS : WORK_TOOLS,
+      ...(command.ask ? { systemPrompt: askInstructions, mcpServers: {} } : {}),
+      tools: command.ask ? ["mcp"] : readOnly ? READ_ONLY_TOOLS : WORK_TOOLS,
       local: {
+        ...(command.ask ? { settingSources: [] } : {}),
         cwd,
         // autoReview darf hier nicht stehen, sonst entscheidet das SDK selbst, statt zu fragen.
         /** @param {Record<string, any>} request @param {{ signal?: AbortSignal }} [context] */
