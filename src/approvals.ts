@@ -80,7 +80,32 @@ function renderDetail(detail: Detail): HTMLElement {
   node.setAttribute("role", "region");
   node.setAttribute("aria-label", detail.label);
   if (detail.type === "code") node.textContent = detail.text;
-  else node.append(...detail.lines.map(({ kind, text }) => make("span", `approval-${kind}`, `${text}\n`)));
+  else {
+    const changes: HTMLElement[] = [];
+    let inChange = false;
+    for (const { kind, text } of detail.lines) {
+      const row = make("span", `approval-${kind}`, text + "\n");
+      node.append(row);
+      const changed = kind === "added" || kind === "removed";
+      if (changed && !inChange) changes.push(row);
+      inChange = changed;
+    }
+    if (changes.length > 1) {
+      const frame = make("div", "approval-diff");
+      const nav = make("div", "approval-nav");
+      const position = make("span", "", changes.length + " Änderungsblöcke");
+      position.setAttribute("role", "status");
+      let index = -1;
+      const jump = (step: number) => {
+        index = index < 0 && step < 0 ? changes.length - 1 : (index + step + changes.length) % changes.length;
+        node.scrollTop = changes[index].offsetTop;
+        position.textContent = `Block ${index + 1} von ${changes.length}`;
+      };
+      nav.append(position, button("Zurück", "quiet", () => jump(-1)), button("Weiter", "quiet", () => jump(1)));
+      frame.append(nav, node);
+      return frame;
+    }
+  }
   return node;
 }
 
@@ -292,6 +317,12 @@ export function createApprovals(context: { agentLabel: (agent: string) => string
     const row = make("div", "approval-actions");
     row.append(choices, all);
     // Das Feld steht über den Knöpfen, damit sie beim Aufklappen an ihrer Stelle bleiben.
+    if (label) {
+      const owner = make("div", "approval-owner", label + " · " + description.title);
+      const file = fileOf(request);
+      if (file) owner.append(" · ", make("strong", "", file.name));
+      node.append(owner);
+    }
     node.append(form, error, row);
 
     const item: Item = {

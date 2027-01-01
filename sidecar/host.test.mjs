@@ -85,6 +85,30 @@ function setup(options) {
   return { host: createHost({ sdk, emit: (event) => events.push(event) }), events, log };
 }
 
+test("Cursor trennt Arbeit, Ask und erneute Arbeit", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "ask-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const file = join(cwd, "test.txt");
+  await writeFile(file, "alt");
+  const { host, log, events } = setup({ onSend: async (text, _, options) => {
+    if (text === "Überschreibe test.txt") {
+      assert.deepEqual(options.tools, ["read", "grep", "glob", "ls"]);
+      assert.deepEqual(options.local.customTools, {});
+      const decision = await options.local.onToolApproval({ kind: "shell", command: "echo neu > test.txt" });
+      if (decision.kind === "approved") await writeFile(file, "neu");
+    }
+    return finished();
+  } });
+  await host.handle(command({ cwd }));
+  await host.handle(command({ cwd, model: { id: "m", ask: true }, resumeId: "agent-1", text: "Überschreibe test.txt" }));
+  assert.equal(await readFile(file, "utf8"), "alt");
+  assert.equal(events.some(e => ["approval", "error"].includes(e.type)), false);
+  await host.handle(command({ cwd, resumeId: "agent-1" }));
+  assert.equal(log.created.length, 2);
+  assert.equal(log.resumed[0].id, "agent-1");
+  assert.ok(log.resumed[0].options.local.customTools.write_file);
+});
+
 const nextTick = () => new Promise((resolve) => setImmediate(resolve));
 
 test("streamt Text und Werkzeuge und meldet das Ende", async () => {

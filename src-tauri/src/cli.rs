@@ -1,22 +1,28 @@
 //! Öffnet das Projekt, das im Terminal mit `codlero .` genannt wurde.
 
-use std::{
-    path::Path,
-    sync::{Mutex, MutexGuard, PoisonError},
-};
+use std::{collections::HashMap, path::Path, sync::Mutex};
+use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
 
-use tauri::{AppHandle, Emitter, Manager};
+#[derive(Default)]
+struct Launches {
+    next: u64,
+    folders: HashMap<String, String>,
+}
 
-const OPEN_EVENT: &str = "open-project";
+impl Launches {
+    fn reserve(&mut self, folder: String) -> String {
+        self.next += 1;
+        let label = format!("project-{}", self.next);
+        self.folders.insert(label.clone(), folder);
+        label
+    }
 
-/// Der Ordner, den die Oberfläche noch abholen muss.
-struct Waiting(Mutex<Option<String>>);
-
-impl Waiting {
-    fn folder(&self) -> MutexGuard<'_, Option<String>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    fn take(&mut self, label: &str) -> Option<String> {
+        self.folders.remove(label)
     }
 }
+
+type Waiting = Mutex<Launches>;
 
 /// Muss vor allen anderen Plugins stehen, damit ein zweiter Aufruf sofort an die laufende App geht.
 pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
@@ -24,38 +30,51 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
     let cwd = std::env::current_dir().unwrap_or_default();
-    let builder = builder.manage(Waiting(Mutex::new(requested_folder(&args, &cwd))));
+    let mut launches = Launches::default();
+    if let Some(folder) = requested_folder(&args, &cwd) {
+        launches.folders.insert("main".into(), folder);
+    }
+    let builder = builder.manage(Mutex::new(launches));
 
     // Beim Entwickeln soll die App neben der fertigen Desktop-App starten können.
     if cfg!(debug_assertions) {
         return builder;
     }
     builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-        called_again(app, &args, Path::new(&cwd));
+        // WebView2 darf beim Erstellen nicht den Windows-Nachrichtenloop blockieren.
+        let handle = app.clone();
+        std::thread::spawn(move || called_again(&handle, &args, Path::new(&cwd)));
     }))
 }
 
 /// Läuft in der schon offenen App, wenn `codlero` noch einmal aufgerufen wird.
 fn called_again(app: &AppHandle, args: &[String], cwd: &Path) {
-    if let Some(window) = app.get_webview_window("main") {
-        // Klappt das nicht, öffnet sich das Projekt trotzdem, nur eben im Hintergrund.
+    if let Some(folder) = requested_folder(args, cwd) {
+        let label = app.state::<Waiting>().lock().unwrap().reserve(folder);
+        let mut config = app.config().app.windows[0].clone();
+        config.label = label.clone();
+        if let Err(err) = WebviewWindowBuilder::from_config(app, &config)
+            .and_then(|builder| builder.build())
+        {
+            discard(app, &label);
+            eprintln!("Projektfenster konnte nicht geöffnet werden: {err}");
+        }
+    } else if let Some(window) = app.get_webview_window("main")
+        .or_else(|| app.webview_windows().into_values().next())
+    {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
     }
-    let Some(folder) = requested_folder(args, cwd) else {
-        return;
-    };
-    *app.state::<Waiting>().folder() = Some(folder);
-    if let Err(err) = app.emit(OPEN_EVENT, ()) {
-        eprintln!("Ereignis ging verloren: {err}");
-    }
 }
 
-/// Liefert den genannten Ordner genau einmal. Ob er erlaubt ist, prüft danach `inspect_project`.
+pub fn discard(app: &AppHandle, label: &str) {
+    app.state::<Waiting>().lock().unwrap().take(label);
+}
+
 #[tauri::command]
-pub fn take_project_to_open(app: AppHandle) -> Option<String> {
-    app.state::<Waiting>().folder().take()
+pub fn take_project_to_open(window: WebviewWindow) -> Option<String> {
+    window.state::<Waiting>().lock().unwrap().take(window.label())
 }
 
 /// Sucht den Ordner in den Argumenten eines Aufrufs. Das erste Argument ist das Programm selbst.
@@ -88,6 +107,21 @@ fn without_prefix(path: &str) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn fenster_holen_unabhaengig_und_genau_einmal_ab() {
+        let mut queue = Launches::default();
+        queue.folders.insert("main".into(), "Start".into());
+        let labels: Vec<_> = (0..100).map(|i| queue.reserve((i % 3).to_string())).collect();
+        queue.take("main");
+        queue.take(&labels[4]);
+        let later = queue.reserve("Neu".into());
+        for (i, label) in labels.iter().enumerate().rev() {
+            assert_eq!(queue.take(label), (i != 4).then(|| (i % 3).to_string()));
+            assert_eq!(queue.take(label), None);
+        }
+        assert_eq!(queue.take(&later).as_deref(), Some("Neu"));
+    }
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("codlero-{}-{name}", std::process::id()));

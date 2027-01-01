@@ -6,9 +6,9 @@
   overflow: auto;
   color: var(--text);
   background: var(--surface);
-  font-size: 13px;
-  padding: 10px;
-  gap: 8px;
+  font-size: var(--font-sm, 12px);
+  padding: var(--space-2, 8px);
+  gap: 6px;
   box-sizing: border-box;
 }
 .project-search [hidden] {
@@ -32,7 +32,8 @@
   color: inherit;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-sm, 4px);
+  min-height: var(--control-height, 30px);
   padding: 4px 7px;
   max-width: 100%;
   box-sizing: border-box;
@@ -50,7 +51,7 @@
   background: var(--hover);
 }
 .project-search :is(input, button, summary):focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--focus-ring, var(--blue));
   outline-offset: -2px;
 }
 .project-search button:disabled {
@@ -109,7 +110,9 @@
   border-color: transparent;
 }
 .project-search .ps-hit small {
-  min-width: 3ch;
+  flex: none;
+  min-width: 4ch;
+  font-size: var(--font-xs, 11px);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -132,4 +135,33 @@
   color: var(--blue);
   background: var(--blue-soft);
   padding-inline: 3px;
+}
+
+.project-search .ps-list summary {
+  background: var(--surface-subtle, var(--code-bg));
+  padding: 6px 6px 6px 0;
+  margin-left: 16px;
+  list-style-position: outside;
+  line-height: 1.4;
+}
+.project-search .ps-list summary:hover { background: var(--hover); }
+.project-search button svg { display: block; }
+.project-search .ps-options button { padding-inline: 6px; }
+.project-search .ps-list .ps-hit {
+  min-height: 26px;
+  padding: 3px 4px;
+  height: auto;
+}
+.project-search .ps-hit:focus-visible { background: var(--blue-soft); }
+.project-search .ps-hit code { font: var(--font-sm, 12px)/1.45 var(--mono, monospace); }
+.project-search mark { border-radius: 2px; font-weight: 600; }
+.project-search .ps-review:not([hidden]) + .ps-list ins {
+  color: var(--success, light-dark(#166534, #86dfab));
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  text-decoration: none;
+}
+.project-search .ps-note:not(:empty) {
+  padding: 6px;
+  border-inline-start: 2px solid currentColor;
+  background: var(--surface-subtle, var(--code-bg));
 }

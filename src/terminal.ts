@@ -54,7 +54,13 @@ const ICONS = {
   end: "M8 2.5V10M4.5 6.8 8 10.2l3.5-3.4M4 13.5h8",
 };
 
+const sharedIcons = Object.values(import.meta.glob<{
+  icon(name: string, size?: number): SVGSVGElement
+}>("./ui-icon[s].ts", { eager: true }))[0]
+
 function icon(name: keyof typeof ICONS): SVGSVGElement {
+  const names = { add: "plus", close: "x", search: "search", restart: "refresh-cw", previous: "chevron-up", next: "chevron-down" };
+  if (sharedIcons && name !== "clear" && name !== "end") return sharedIcons.icon(names[name]);
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("class", "term-icon");
   svg.setAttribute("viewBox", "0 0 16 16");
@@ -178,7 +184,12 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     const names = ["bg", "text", "muted", "accent", "border", "danger"];
     const [bg, text, muted, accent, border, danger] = names.map((name) => color(`var(--${name})`));
     return {
-      background: bg,
+      background: color("var(--code-bg, var(--bg))"),
+      green: color("var(--success, light-dark(#166534, #86dfab))"),
+      blue: color("var(--blue)"),
+      yellow: color("var(--warning)"),
+      cyan: color("light-dark(#086575, #66d9e8)"),
+      magenta: color("light-dark(#843c90, #e1a3ed)"),
       foreground: text,
       cursor: accent,
       cursorAccent: bg,

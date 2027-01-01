@@ -1,5 +1,6 @@
+import { windowStorage as localStorage } from "./window-storage.ts";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
@@ -19,6 +20,11 @@ import {
 } from "./chat.ts";
 import {
   agentName,
+  askChats,
+  askPrompt,
+  leadMode,
+  askAnswer,
+  replacesPlan,
   describeOutcome,
   parsePlan,
   planningPrompt,
@@ -34,11 +40,13 @@ import { createChatList } from "./chat-list.ts";
 import { integrateIde } from "./ide-integration.ts";
 import { createGitPanel } from "./git-panel.ts";
 import { blockStrayDrops, forgetImages, imageGallery, putBackImages, saveImages } from "./images.ts";
-import { listenForProjects } from "./open-project.ts";
+import { takeProjectToOpen } from "./open-project.ts";
 import { type Pane, createPane } from "./pane.ts";
 import { createTerminalPanel } from "./terminal.ts";
 import { setupSendKeys } from "./ui-keys.ts";
 import { followPanel, setupSidebar } from "./ui-layout.ts";
+import { accountStatus, codexResult, cursorStatus, projectInfo, setupSettings } from "./settings-ui.ts";
+import { notify } from "./ui-notifications.ts";
 import { createResizer } from "./ui-resize.ts";
 import { type EntryActions, make, renderEntry } from "./view.ts";
 
@@ -47,7 +55,7 @@ type RepoState = { isRepo: boolean; changes: number };
 
 /** Ein laufender Auftrag in einem Chat. */
 type Run = {
-  mode: "solo" | "planning" | "team" | "merging";
+  mode: "ask" | "solo" | "planning" | "team" | "merging";
   /** Namen der Agenten, auf deren Ende noch gewartet wird. */
   waiting: Set<string>;
   cancelled: boolean;
@@ -101,6 +109,8 @@ const codex: Model = { id: "openai:codex", name: "ChatGPT (Codex)", params: [] }
 const login = element<HTMLButtonElement>("codex-login");
 const logout = element<HTMLButtonElement>("codex-logout");
 const loginStatus = element<HTMLElement>("codex-status");
+const showKeyPanel = setupSettings(keyPanel, keyButton);
+accountStatus(keyStatus, "pending", "Schlüsselspeicher wird geprüft …");
 let loginChat: Chat | undefined;
 let models: Model[] = [DEFAULT_MODEL, codex];
 let modelError = "";
@@ -189,10 +199,11 @@ const actionsFor = (chat: Chat): EntryActions => ({
   images: imageGallery,
   start: (plan) => void startPlan(chat, plan),
   discard: (plan) => {
+    if (askChats.has(chat.id)) return;
     plan.status = "discarded";
     update(chat, plan);
   },
-  merge: (plan) => void mergeInterrupted(chat, plan),
+  merge: (plan) => { if (!askChats.has(chat.id)) void mergeInterrupted(chat, plan); },
   gitHint: () => gitHint(chat),
 });
 
@@ -350,9 +361,7 @@ function renderActive() {
   terminalPanel.refresh();
   ide.refresh();
   projectButton.disabled = busy;
-  projectLabel.textContent = chat.projectName || "Projektordner wählen";
-  const projectTip = busy ? "Solange Agenten arbeiten, lässt sich der Ordner nicht wechseln." : "Anderen Ordner wählen";
-  projectButton.title = chat.projectPath ? `${chat.projectPath}\n${projectTip}` : "Ordner wählen, in dem die Agenten arbeiten";
+  projectInfo(projectButton, projectLabel, chat.projectName, chat.projectPath, busy);
   splitButton.disabled = panes.length >= MAX_PANES;
   splitButton.title = splitButton.disabled ? PANES_FULL : "Neuen Chat daneben öffnen";
   storePanes();
@@ -363,6 +372,7 @@ function renderActive() {
 function renderControls(pane: Pane) {
   const { chat, sendButton, cancelButton } = pane;
   const run = runs.get(chat.id);
+  pane.renderAsk(Boolean(run));
   sendButton.hidden = Boolean(run);
   cancelButton.hidden = !run;
   cancelButton.disabled = !run || run.cancelled || run.mode === "merging";
@@ -661,10 +671,11 @@ function canSend({ chat, message, images }: Pane): boolean {
 async function sendMessage(pane: Pane) {
   const { chat, message } = pane;
   if (!canSend(pane) || !pane.images.ready()) return;
+  const ask = askChats.has(chat.id);
   if (!chat.projectPath) {
     if (!(await chooseProject(pane))) return;
     // Während der Ordnerwahl kann sich der Bereich, der Chat oder die Nachricht geändert haben.
-    if (paneOf(chat.id) !== pane || !canSend(pane) || !pane.images.ready()) return;
+    if (askChats.has(chat.id) !== ask || paneOf(chat.id) !== pane || !canSend(pane) || !pane.images.ready()) return;
   }
 
   const parallel = projectIsBusy(chat);
@@ -673,15 +684,15 @@ async function sendMessage(pane: Pane) {
   const images: ImageRef[] = newImages.map(({ id, mimeType }) => ({ id, mimeType }));
   message.value = "";
 
-  const team = chat.agents.length > 1;
+  const mode = leadMode(ask, chat.agents.length);
   const key = `${chat.id}:lead`;
   const goal = requestText(text);
-  const run = beginRun(chat, { mode: team ? "planning" : "solo", goal, images });
+  const run = beginRun(chat, { mode, goal, images });
   try {
     // Erst speichern, dann eintragen: Der Verlauf lädt die Bilder von dort.
     await saveImages(chat.id, newImages);
     for (const entry of chat.entries) {
-      if (entry.kind === "plan" && entry.status === "open") {
+      if (replacesPlan(mode, entry)) {
         entry.status = "discarded";
         // Wer einen Plan im Chat ändern lässt, meint die Bilder von vorher weiter mit.
         run.images = [...(entry.images ?? []), ...run.images];
@@ -691,23 +702,27 @@ async function sendMessage(pane: Pane) {
     // Einen Entwurf kann man schon in der Liste umbenannt haben, dann bleibt es bei dem Titel.
     const untitled = chat.title === defaultTitle;
     if (untitled && !chat.entries.some(({ kind }) => kind === "user")) chat.title = titleFrom(text);
+    const question = ask ? askPrompt(text, chat.entries) : undefined;
     add(chat, { kind: "user", text, images });
-    if (parallel) note(chat, PARALLEL_NOTE);
+    if (!ask && parallel) note(chat, PARALLEL_NOTE);
     const view = paneOf(chat.id)?.view;
     if (view) view.scrollTop = view.scrollHeight;
     touch(chat);
 
     run.waiting.add(key);
     const { id, params } = modelFor(chat, chat.agents[0].id);
-    const prompt = team ? planningPrompt(goal, chat.agents, images.length > 0) : soloPrompt(goal, parallel, id !== codex.id);
+    const prompt = question ?? (mode === "planning"
+      ? planningPrompt(goal, chat.agents, images.length > 0)
+      : soloPrompt(goal, parallel, id !== codex.id));
     const switched = chat.leadSession && chat.leadSession.startsWith("codex:") !== (id === codex.id);
-    if (switched) note(chat, "Anbieter gewechselt. Die neue Sitzung beginnt ohne den bisherigen Chatverlauf.");
+    if (!ask && switched) note(chat, "Anbieter gewechselt. Die neue Sitzung beginnt ohne den bisherigen Chatverlauf.");
     await dispatch(chat, run, key, {
       text: chat.leadContext ? `${chat.leadContext}\n\n---\n\n${prompt}` : prompt,
       images,
-      model: { id, params },
-      resumeId: switched ? null : chat.leadSession,
-      readOnly: team,
+      // Die Tauri-Brücke reicht das Modell als JSON unverändert weiter.
+      model: ask ? { id, params, ask: true } : { id, params },
+      resumeId: ask || switched ? null : chat.leadSession,
+      readOnly: mode !== "solo",
       task: goal,
     });
   } catch (err) {
@@ -741,7 +756,7 @@ function leadFinished(chat: Chat, run: Run) {
 }
 
 async function startPlan(chat: Chat, plan: PlanEntry) {
-  if (runs.has(chat.id) || plan.status !== "open") return;
+  if (askChats.has(chat.id) || runs.has(chat.id) || plan.status !== "open") return;
   const missing = plan.tasks.find((task) => !chat.agents.some(({ id }) => id === task.agent));
   if (missing) {
     note(chat, `${agentName(missing.agent)} aus dem Plan gibt es nicht mehr. Bitte lass neu planen.`, true);
@@ -859,18 +874,19 @@ function readTerminal(projectPath: string, lines: number): string | null {
 function handleEvent(event: AgentEvent) {
   if (event.type === "codexLogin" || event.type === "codexLogout") {
     login.disabled = logout.disabled = false;
-    loginStatus.textContent = event.message;
-    loginStatus.classList.toggle("error", !event.ok);
+    let result = event.message;
     if (event.type === "codexLogin" && event.ok && loginChat === active.chat && !runs.has(loginChat.id)) {
       for (const agent of loginChat.agents) agent.model = codex;
       scheduleSave(loginChat);
       renderAgents(active);
-      loginStatus.textContent = "Angemeldet. Alle Agenten in diesem Chat verwenden ChatGPT.";
+      result = "Angemeldet. Alle Agenten in diesem Chat verwenden ChatGPT.";
     }
+    accountStatus(loginStatus, ...codexResult(event.type === "codexLogin", event.ok, result));
     loginChat = undefined;
     return;
   }
   if (event.type === "exited") {
+    if (login.disabled) accountStatus(loginStatus, "error", "Kontovorgang unterbrochen. Versuche es erneut.");
     login.disabled = logout.disabled = false;
     for (const [chatId, run] of [...runs]) {
       const chat = chats.get(chatId);
@@ -886,7 +902,7 @@ function handleEvent(event: AgentEvent) {
   const run = runs.get(chatId);
   if (event.type === "withdrawn") return approvals.withdraw(event.agent, event.requestId);
   if (event.type === "approval" || event.type === "terminal") {
-    const working = chat && run?.waiting.has(event.agent) && !run.cancelled;
+    const working = chat && run?.waiting.has(event.agent) && run.mode !== "ask" && !run.cancelled;
     if (event.type === "terminal") {
       const text = working ? readTerminal(chat.projectPath, event.lines) : null;
       answerAgent(event.agent, event.requestId, { text });
@@ -905,6 +921,7 @@ function handleEvent(event: AgentEvent) {
     case "started":
       break;
     case "session":
+      if (run.mode === "ask") break;
       chat.leadSession = event.sessionId;
       chat.leadContext = "";
       scheduleSave(chat);
@@ -912,7 +929,12 @@ function handleEvent(event: AgentEvent) {
     case "text": {
       const answerKey = worker ?? "lead";
       run.answers.set(answerKey, (run.answers.get(answerKey) ?? "") + event.text);
-      update(chat, addText(chat.entries, agent, event.text));
+      const entry = addText(chat.entries, agent, event.text);
+      if (run.mode === "ask" && entry.kind === "text") {
+        // Auch über mehrere Deltas verteilte Planbeispiele als Code anzeigen.
+        entry.text = askAnswer(entry.text);
+      }
+      update(chat, entry);
       break;
     }
     case "tool":
@@ -933,48 +955,44 @@ function handleEvent(event: AgentEvent) {
       note(chat, prefix + event.message, true);
       settle(chat, run, event.agent, agent, false);
       if (event.kind === "limit") note(chat, "Unter KI-Konten kannst du zu ChatGPT wechseln und die Anfrage erneut senden.");
-      if (event.kind === "auth" || event.kind === "codexAuth") showKeyPanel(true);
+      if (event.kind === "auth" || event.kind === "codexAuth") {
+        showKeyPanel(true);
+        if (event.kind === "auth") accountStatus(keyStatus, "error", "Cursor konnte den Schlüssel nicht bestätigen.");
+        else accountStatus(loginStatus, "error", "Bitte prüfe deine ChatGPT-Anmeldung.");
+      }
       break;
   }
 }
 
 // --- API-Schlüssel und Modelle ---
 
-function showKeyPanel(visible: boolean) {
-  keyPanel.hidden = !visible;
-  if (visible) keyInput.focus();
-}
-
-function setKeyStatus(text: string, isError = false) {
-  keyStatus.textContent = text;
-  keyStatus.classList.toggle("error", isError);
-}
-
 async function saveKey() {
   keySave.disabled = true;
-  setKeyStatus("Schlüssel wird geprüft …");
+  accountStatus(keyStatus, "pending", "Schlüssel wird geprüft …");
   try {
-    const account = await invoke<string>("save_api_key", { key: keyInput.value });
+    await invoke<string>("save_api_key", { key: keyInput.value });
     keyInput.value = "";
-    setKeyStatus(account ? `Gespeichert für ${account}` : "Gespeichert");
     showKeyPanel(false);
-    active.message.focus();
+    accountStatus(keyStatus, ...cursorStatus(true));
+    notify("Cursor-Schlüssel gespeichert.");
     await loadModels();
-  } catch (err) {
-    setKeyStatus(String(err), true);
+  } catch {
+    accountStatus(keyStatus, "error", "Speichern fehlgeschlagen. Prüfe den Cursor-Schlüssel und die Verbindung.");
   } finally {
     keySave.disabled = runs.size > 0;
   }
 }
 
 async function deleteKey() {
+  accountStatus(keyStatus, "pending", "Schlüssel wird gelöscht …");
   try {
     await invoke("delete_api_key");
     models = [DEFAULT_MODEL, codex];
-    setKeyStatus("Der Schlüssel wurde gelöscht.");
+    accountStatus(keyStatus, "empty", "Der Schlüssel wurde gelöscht.");
+    if (keyPanel.hidden) notify("Cursor-Schlüssel gelöscht.");
     panes.forEach(renderAgents);
-  } catch (err) {
-    setKeyStatus(String(err), true);
+  } catch {
+    accountStatus(keyStatus, "error", "Löschen fehlgeschlagen. Prüfe die Windows-Anmeldeinformationsverwaltung.");
   }
 }
 
@@ -991,8 +1009,16 @@ async function loadModels() {
 // --- Projektordner ---
 
 async function chooseProject(pane: Pane): Promise<boolean> {
-  const path = await open({ directory: true, title: "Projektordner wählen" });
-  return path && panes.includes(pane) ? openProject(path, pane) : false;
+  projectButton.setAttribute("aria-busy", "true");
+  try {
+    const path = await open({ directory: true, title: "Projektordner wählen" });
+    return path && panes.includes(pane) ? await openProject(path, pane) : false;
+  } catch {
+    notify("Ordnerauswahl konnte nicht geöffnet werden. Versuche es erneut.", true);
+    return false;
+  } finally {
+    projectButton.removeAttribute("aria-busy");
+  }
 }
 
 /** Öffnet einen Ordner als Projekt, nach der Auswahl oder über `codlero .` im Terminal. */
@@ -1013,7 +1039,7 @@ async function openProject(path: string, pane = active): Promise<boolean> {
     }
     return true;
   } catch (err) {
-    note(pane.chat, String(err), true);
+    note(pane.chat, "Projekt konnte nicht geöffnet werden. Prüfe Pfad und Zugriffsrechte. " + String(err), true);
     return false;
   }
 }
@@ -1075,12 +1101,12 @@ keyButton.addEventListener("click", () => showKeyPanel(Boolean(keyPanel.hidden))
 async function changeChatGPTAccount(signOut: boolean) {
   loginChat = signOut ? undefined : active.chat;
   login.disabled = logout.disabled = true;
-  loginStatus.textContent = signOut ? "Abmeldung läuft …" : "Konto wird geprüft. Schließe bei Bedarf die Anmeldung im Browser ab …";
+  accountStatus(loginStatus, "pending", signOut ? "Abmeldung läuft …" : "Konto wird geprüft. Schließe bei Bedarf die Anmeldung im Browser ab …");
   try {
     await invoke(signOut ? "logout_chatgpt" : "login_chatgpt");
-  } catch (err) {
+  } catch {
     login.disabled = logout.disabled = false;
-    loginStatus.textContent = String(err);
+    accountStatus(loginStatus, "error", signOut ? "Abmeldung fehlgeschlagen. Versuche es erneut." : "Anmeldung fehlgeschlagen. Versuche es erneut.");
   }
 }
 login.addEventListener("click", () => void changeChatGPTAccount(false));
@@ -1090,7 +1116,8 @@ keyPanel.addEventListener("submit", (event) => {
   void saveKey();
 });
 keyDelete.addEventListener("click", () => void deleteKey());
-element("key-link").addEventListener("click", () => void openUrl(KEY_PAGE));
+element("key-link").addEventListener("click", () => void openUrl(KEY_PAGE).catch(() =>
+  accountStatus(keyStatus, "error", "Die Cursor-Seite konnte nicht geöffnet werden. Prüfe deinen Standardbrowser.")));
 window.addEventListener("pagehide", () => {
   for (const id of [...saveTimers.keys()]) {
     const chat = chats.get(id);
@@ -1121,19 +1148,28 @@ async function restorePanes(): Promise<boolean> {
 }
 
 async function start() {
-  await listen<AgentEvent>("agent-event", ({ payload }) => handleEvent(payload));
+  await getCurrentWindow().listen<AgentEvent>("agent-event", ({ payload }) => handleEvent(payload));
   summaries = await invoke<ChatSummary[]>("list_chats");
 
   const lastProject = localStorage.getItem(PROJECT_STORAGE);
-  if (!(await restorePanes()) && lastProject) {
+  const requested = await takeProjectToOpen();
+  if (requested) {
+    await openProject(requested);
+  } else if (!(await restorePanes()) && lastProject) {
     // Der Ordner kann inzwischen verschoben oder gelöscht sein.
     const project = await invoke<Project>("inspect_project", { path: lastProject }).catch(() => null);
     if (project) Object.assign(active.chat, { projectPath: project.path, projectName: project.name });
   }
   renderControls(active);
-  await listenForProjects((path) => openProject(path)).catch((err) => note(active.chat, String(err), true));
 
-  if (await invoke<boolean>("has_api_key")) await loadModels();
+
+  const stored = await invoke<boolean>("has_api_key").catch(() => {
+    accountStatus(keyStatus, "error", "Der Cursor-Schlüsselspeicher ist nicht erreichbar.");
+    return null;
+  });
+  if (stored === null) return;
+  accountStatus(keyStatus, ...cursorStatus(stored));
+  if (stored) await loadModels();
   else if (active.chat.agents.some(a => a.model.id !== codex.id)) showKeyPanel(true);
 }
 

@@ -6,6 +6,12 @@ import { byId, setupIdeLayout } from "./ide-layout.ts";
 import { createStatus } from "./ide-status.ts";
 import { bindIdeKeys } from "./ide-keys.ts";
 
+// Getrennte Aufrufe erhalten die Reihenfolge auch bei teilweise vorhandenen Modulen.
+const chatStyles = import.meta.glob("./chat-ui.css", { eager: true });
+document.documentElement.classList.toggle("ide-basic-chat", !Object.keys(chatStyles).length);
+import.meta.glob("./agent-ui.css", { eager: true });
+import.meta.glob("./settings-ui.css", { eager: true });
+
 type Context = { projectPath(): string };
 type Module = { refresh(): unknown; dispose(): unknown };
 type Editor = Module & { layout(): void; save(): unknown; saveAll(): unknown };

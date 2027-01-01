@@ -6,6 +6,10 @@ import "./git-panel.css";
 import { dateLabel, isSecret, splitPath } from "./git-text.ts";
 import { button, make } from "./view.ts";
 
+const sharedIcons = Object.values(import.meta.glob<{
+  icon(name: string, size?: number): SVGSVGElement
+}>("./ui-icon[s].ts", { eager: true }))[0]
+
 type Overview = {
   isRepo: boolean;
   branch: string | null;
@@ -34,6 +38,7 @@ function commitRow({ hash, date, subject, label, pending }: Commit): HTMLElement
   const item = make("li");
   item.title = `${hash} ${subject}`;
   const mark = make("span", "git-mark", pending ? "↑" : "✓");
+  if (sharedIcons) mark.replaceChildren(sharedIcons.icon(pending ? "arrow-up" : "check"));
   mark.classList.toggle("pending", pending);
   mark.setAttribute("aria-hidden", "true");
   const day = make("span", "git-date", label);
@@ -73,6 +78,10 @@ export function createGitPanel(
   close.title = "Schließen (Esc)";
   close.setAttribute("aria-label", "Git schließen");
   const head = make("div", "git-head");
+  if (sharedIcons) {
+    reload.replaceChildren(sharedIcons.icon("refresh-cw"));
+    close.replaceChildren(sharedIcons.icon("x"));
+  }
   head.append(make("strong", "", "Git"), branch, reload, close);
   const status = make("p", "hint");
   status.setAttribute("role", "status");

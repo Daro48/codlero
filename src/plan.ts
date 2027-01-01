@@ -1,4 +1,4 @@
-import type { Agent, Outcome, PlanEntry, Task } from "./types.ts";
+import type { Agent, Entry, Outcome, PlanEntry, Task } from "./types.ts";
 
 export const PLAN_MARKER = "```codlero-plan";
 
@@ -7,6 +7,30 @@ const NO_COMMIT =
   "Committe und pushe nichts, auch nicht auf Wunsch. Das entscheidet und macht allein der Entwickler, zum Beispiel im Git-Panel.";
 
 export const agentName = (id: string) => `Agent ${id.slice(1)}`;
+
+export const askChats = new Set<string>();
+
+export function leadMode(ask: boolean, agents: number) {
+  return ask ? "ask" : agents > 1 ? "planning" : "solo";
+}
+
+export function replacesPlan(mode: ReturnType<typeof leadMode>, entry: Entry): entry is PlanEntry {
+  return mode !== "ask" && entry.kind === "plan" && entry.status === "open";
+}
+
+// Ein Leerzeichen nach dem Markdown-Zaun hält Beispiele in der Chatansicht sichtbar.
+export const askAnswer = (text: string) => text.replaceAll(PLAN_MARKER, "``` codlero-plan");
+
+export function askPrompt(question: string, history: Entry[] = []) {
+  const context = history.filter(e => e.kind === "text" || e.kind === "user").slice(-10)
+    .map(e => (e.kind === "user" ? "Frage: " : "Antwort: ") + e.text).join("\n").slice(-12000);
+  return `Ask – beantworte ausschließlich Fragen. Du darfst vorhandene Dateien lesen und Inhalte erklären.
+Ändere keine Dateien, führe keine Befehle, Installationen oder Git-Änderungen aus.
+Erzeuge und starte keine Aufgabenpläne (auch keinen codlero-plan). Delegiere nichts und sende keine Teamnachrichten.
+Antworte direkt, auch wenn mehrere Agenten eingerichtet sind.
+
+${context ? "Bisheriger Verlauf (nur Kontext):\n" + context + "\n\n" : ""}Aktuelle Frage: ${question || "Erkläre die angehängten Bilder."}`;
+}
 
 /** Der Plan erscheint als Karte, deshalb wird sein Rohtext im Chat ausgeblendet. */
 export const withoutPlan = (text: string) => text.split(PLAN_MARKER)[0].trimEnd();

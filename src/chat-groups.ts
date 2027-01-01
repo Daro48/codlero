@@ -7,6 +7,11 @@ export type ChatGroup = { label: string; chats: ChatSummary[] };
 const LABELS = ["Heute", "Gestern", "Letzte 7 Tage", "Älter"];
 const DAY = 24 * 60 * 60 * 1000;
 
+/** Vollständige Bezeichnung, auch wenn die Zeile nur Platz für den Titel hat. */
+export function chatLabel(chat: ChatSummary, work: string, beside: boolean, time: string) {
+  return [chat.title, work, chat.projectName, beside && "Daneben geöffnet", time].filter(Boolean).join(", ");
+}
+
 const CLOCK = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
 const WEEKDAY = new Intl.DateTimeFormat("de-DE", { weekday: "short" });
 const DATE = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit" });

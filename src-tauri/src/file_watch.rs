@@ -31,6 +31,25 @@ const EVENT: &str = "codlero:file-changed";
 mod tests {
     use super::*;
     #[test]
+    fn gleiches_projekt_bleibt_im_zweiten_fenster_aktiv() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let watches = Watches::default();
+        let (tx, rx) = mpsc::channel();
+        watches.start("main\0p".into(), &root, |_| {}).unwrap();
+        watches.start("project-1\0p".into(), &root, move |c| {
+            let _ = tx.send(c);
+        }).unwrap();
+        watches.close_window("main");
+        assert_eq!(watches.0.lock().unwrap().len(), 1);
+        std::fs::write(root.join("neu"), "x").unwrap();
+        let change = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(change.project_path, "p");
+        watches.close_window("project-1");
+        assert!(watches.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn rekursiv_und_idempotent() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
@@ -151,7 +170,7 @@ impl Watches {
             .watch(root, RecursiveMode::Recursive)
             .map_err(|e| format!("Überwachung fehlgeschlagen: {e}"))?;
         let root = root.to_owned();
-        let project = key.clone();
+        let project = key.split_once('\0').map_or(key.as_str(), |(_, p)| p).to_owned();
         let worker = thread::Builder::new()
             .name("Projektänderungen".into())
             .spawn(move || {
@@ -203,6 +222,12 @@ impl Watches {
         );
         Ok(())
     }
+    pub fn close_window(&self, label: &str) {
+        if let Ok(mut map) = self.0.lock() {
+            map.retain(|key, _| !key.starts_with(&format!("{label}\0")));
+        }
+    }
+
     fn stop(&self, key: &str) -> Result<(), String> {
         self.0
             .lock()
@@ -300,28 +325,28 @@ pub(crate) fn changed(
         old_path,
     };
     if let Ok(map) = app.state::<Watches>().0.lock() {
-        if let Some(w) = map.get(&change.project_path) {
-            if w.tx.try_send(Input::Own(change.clone())).is_ok() {
-                return;
+        for (key, watch) in map.iter() {
+            let Some((label, project)) = key.split_once('\0') else { continue };
+            if project == change.project_path && watch.tx.try_send(Input::Own(change.clone())).is_err() {
+                let _ = app.emit_to(label, EVENT, change.clone());
             }
         }
     }
-    let _ = app.emit(EVENT, change);
 }
 #[tauri::command]
-pub async fn watch_project(app: AppHandle, project_path: String) -> Result<(), String> {
+pub async fn watch_project(window: tauri::WebviewWindow, app: AppHandle, project_path: String) -> Result<(), String> {
     in_background(move || {
         let root = registered_project(&app, &project_path)?;
         let handle = app.clone();
         app.state::<Watches>()
-            .start(project_path, &root, move |change| {
-                let _ = handle.emit(EVENT, change);
+            .start(format!("{}\0{project_path}", window.label()), &root, move |change| {
+                let _ = handle.emit_to(window.label(), EVENT, change);
             })
     })
     .await
 }
 #[tauri::command]
-pub async fn unwatch_project(app: AppHandle, project_path: String) -> Result<(), String> {
+pub async fn unwatch_project(window: tauri::WebviewWindow, app: AppHandle, project_path: String) -> Result<(), String> {
     // Auch nach Entfernung des Projektordners muss Abmelden funktionieren.
-    in_background(move || app.state::<Watches>().stop(&project_path)).await
+    in_background(move || app.state::<Watches>().stop(&format!("{}\0{project_path}", window.label()))).await
 }

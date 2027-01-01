@@ -6,6 +6,76 @@
   white-space: normal;
 }
 
+.answer :is(h3, h4, h5, h6) {
+  text-wrap: pretty;
+  letter-spacing: -.012em;
+}
+
+.answer :is(.text, li, a, blockquote) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.answer .code {
+  max-width: 100%;
+  border-radius: var(--radius-md, 6px);
+}
+
+.answer .code-head {
+  min-height: var(--control-height, 30px);
+  padding: 2px 4px 2px 12px;
+  background: var(--surface-subtle, var(--surface));
+}
+
+.answer .code-language {
+  font: 600 var(--font-sm, 12px) var(--mono);
+  user-select: none;
+}
+
+.answer .code-head button {
+  min-height: 26px;
+  font-size: var(--font-sm, 12px);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.answer .code-head button:hover {
+  background: var(--hover);
+}
+
+.answer .code pre {
+  font: var(--font-ui, 13px)/1.55 var(--mono);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  overflow-wrap: normal;
+  scrollbar-width: thin;
+}
+
+.answer pre code {
+  font-size: inherit;
+}
+
+.answer :is(.code-head button, pre, .table-frame):focus-visible {
+  outline: 2px solid var(--focus-ring, var(--blue));
+  outline-offset: -2px;
+}
+
+.answer .table-frame {
+  box-sizing: border-box;
+  overscroll-behavior-x: contain;
+  border-radius: var(--radius-md, 6px);
+}
+
+.answer .table-frame :is(th, td) {
+  min-width: 7em;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.answer .table-frame tbody tr:hover {
+  background: var(--hover);
+}
+
 .answer .text {
   white-space: pre-wrap;
 }

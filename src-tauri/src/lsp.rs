@@ -212,6 +212,25 @@ fn session(state: &LspState, project: &str, id: &str) -> Result<Arc<Session>, St
         .cloned()
         .ok_or(CLOSED.into())
 }
+
+fn window_session(window: &tauri::WebviewWindow, state: &LspState, project: &str, id: &str) -> Result<Arc<Session>, String> {
+    if !id.starts_with(&format!("{}-", window.label())) {
+        return Err(CLOSED.into());
+    }
+    session(state, project, id)
+}
+
+pub fn close_window(state: &LspState, label: &str) {
+    let prefix = format!("{label}-");
+    state.sessions.lock().unwrap().retain(|id, session| {
+        if id.starts_with(&prefix) {
+            session.kill();
+            return false;
+        }
+        true
+    });
+}
+
 pub fn shutdown_all(state: &LspState) {
     for (_, s) in state.sessions.lock().unwrap().drain() {
         s.kill()
@@ -236,6 +255,7 @@ pub fn lsp_detect(app: AppHandle, project_path: String) -> Reply {
 }
 #[tauri::command]
 pub async fn lsp_start(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, LspState>,
     project_path: String,
@@ -250,7 +270,8 @@ pub async fn lsp_start(
     };
     let program = process::detect(lang, &dir).ok_or("Kein sicherer Sprachserver verfügbar")?;
     let id = format!(
-        "{}-{}",
+        "{}-{}-{}",
+        window.label(),
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     );
@@ -272,8 +293,8 @@ pub async fn lsp_start(
     });
     {
         let mut sessions = state.sessions.lock().unwrap();
-        sessions.retain(|_, old| {
-            if old.language == lang {
+        sessions.retain(|key, old| {
+            if key.starts_with(&format!("{}-", window.label())) && old.language == lang {
                 old.kill();
                 false
             } else {
@@ -293,7 +314,7 @@ pub async fn lsp_start(
     let sid = id.clone();
     std::thread::spawn(move || {
         let emit = |method: &str, params: &V| {
-            let _ = app.emit(
+            let _ = app.emit_to(window.label(),
                 "codlero:lsp-event",
                 json!({"projectPath":project_path,"sessionId":sid,"method":method,"params":params}),
             );
@@ -360,6 +381,7 @@ fn same_document(open: &str, uri: &str) -> bool {
 }
 #[tauri::command]
 pub async fn lsp_request(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, LspState>,
     project_path: String,
@@ -369,7 +391,7 @@ pub async fn lsp_request(
     params: V,
 ) -> Reply {
     root(&app, &project_path)?;
-    let s = session(&state, &project_path, &session_id)?;
+    let s = window_session(&window, &state, &project_path, &session_id)?;
     if request_id == 0 || request_id == u32::MAX {
         return Err("Reservierte ID".into());
     }
@@ -378,6 +400,7 @@ pub async fn lsp_request(
 }
 #[tauri::command]
 pub fn lsp_notify(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<LspState>,
     project_path: String,
@@ -386,29 +409,31 @@ pub fn lsp_notify(
     params: V,
 ) -> Result<(), String> {
     root(&app, &project_path)?;
-    let s = session(&state, &project_path, &session_id)?;
+    let s = window_session(&window, &state, &project_path, &session_id)?;
     s.validate(&method, &params, true)?;
     s.notify(&method, params)
 }
 #[tauri::command]
 pub fn lsp_cancel(
+    window: tauri::WebviewWindow,
     state: State<LspState>,
     project_path: String,
     session_id: String,
     request_id: u32,
 ) -> Result<(), String> {
     if request_id != 0 && request_id != u32::MAX {
-        session(&state, &project_path, &session_id)?.cancel(request_id)
+        window_session(&window, &state, &project_path, &session_id)?.cancel(request_id)
     }
     Ok(())
 }
 #[tauri::command]
 pub async fn lsp_stop(
+    window: tauri::WebviewWindow,
     state: State<'_, LspState>,
     project_path: String,
     session_id: String,
 ) -> Result<(), String> {
-    let s = session(&state, &project_path, &session_id)?;
+    let s = window_session(&window, &state, &project_path, &session_id)?;
     let _ = s.call(u32::MAX, "shutdown", V::Null).await;
     let _ = s.notify("exit", V::Null);
     tokio::time::sleep(Duration::from_millis(100)).await;

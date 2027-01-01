@@ -119,6 +119,15 @@ impl Terminals {
         }
     }
 
+    pub fn close_window(&self, label: &str) {
+        let prefix = format!("{label}:");
+        let ids: Vec<_> = self.sessions().keys()
+            .filter(|id| id.starts_with(&prefix)).cloned().collect();
+        for id in ids {
+            self.close(&id);
+        }
+    }
+
     pub fn close_all(&self) {
         let sessions = std::mem::take(&mut *self.sessions());
         for mut session in sessions.into_values() {
@@ -221,6 +230,7 @@ fn run_command(dir: &Path, run: RunFile) -> Result<CommandBuilder, String> {
 
 #[tauri::command]
 pub async fn terminal_open(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     terminals: State<'_, Terminals>,
     id: String,
@@ -235,7 +245,7 @@ pub async fn terminal_open(
         Some(file) => run_command(&dir, file)?,
         None => shell(&dir),
     };
-    terminals.open(id, command, size(cols, rows), move |message| {
+    terminals.open(format!("{}:{id}", window.label()), command, size(cols, rows), move |message| {
         // Nach einem Neuladen hört niemand mehr zu, die Shell wird dann ohnehin beendet.
         let _ = output.send(match message {
             Output::Data(data) => InvokeResponseBody::Raw(data),
@@ -245,23 +255,23 @@ pub async fn terminal_open(
 }
 
 #[tauri::command]
-pub fn terminal_write(terminals: State<'_, Terminals>, id: String, data: String) -> Result<(), String> {
-    terminals.send(&id, Input::Data(data.into_bytes()))
+pub fn terminal_write(window: tauri::WebviewWindow, terminals: State<'_, Terminals>, id: String, data: String) -> Result<(), String> {
+    terminals.send(&format!("{}:{id}", window.label()), Input::Data(data.into_bytes()))
 }
 
 #[tauri::command]
-pub fn terminal_resize(terminals: State<'_, Terminals>, id: String, cols: u16, rows: u16) -> Result<(), String> {
-    terminals.send(&id, Input::Resize(size(cols, rows)))
+pub fn terminal_resize(window: tauri::WebviewWindow, terminals: State<'_, Terminals>, id: String, cols: u16, rows: u16) -> Result<(), String> {
+    terminals.send(&format!("{}:{id}", window.label()), Input::Resize(size(cols, rows)))
 }
 
 #[tauri::command]
-pub fn terminal_close(terminals: State<'_, Terminals>, id: String) {
-    terminals.close(&id);
+pub fn terminal_close(window: tauri::WebviewWindow, terminals: State<'_, Terminals>, id: String) {
+    terminals.close(&format!("{}:{id}", window.label()));
 }
 
 #[tauri::command]
-pub fn terminal_close_all(terminals: State<'_, Terminals>) {
-    terminals.close_all();
+pub fn terminal_close_all(window: tauri::WebviewWindow, terminals: State<'_, Terminals>) {
+    terminals.close_window(window.label());
 }
 
 #[cfg(test)]
@@ -328,6 +338,20 @@ mod tests {
         fn wait_for_exit(&mut self) -> Option<u32> {
             self.read_until(|_| false).unwrap()
         }
+    }
+
+    #[test]
+    fn schliessen_betrifft_nur_eigene_terminals() {
+        let dir = tempfile::tempdir().unwrap();
+        let terminals = Terminals::default();
+        for id in ["project-1:t", "project-10:t"] {
+            terminals.open(id.into(), shell(dir.path()), size(80, 24), |_| {}).unwrap();
+        }
+        terminals.close_window("project-1");
+        assert!(!terminals.sessions().contains_key("project-1:t"));
+        assert!(terminals.sessions().contains_key("project-10:t"));
+        terminals.close_window("project-10");
+        assert!(terminals.sessions().is_empty());
     }
 
     fn temp(name: &str) -> std::path::PathBuf {

@@ -1,3 +1,4 @@
+import { windowStorage as localStorage } from "./window-storage.ts";
 const SIDEBAR_STORAGE = "codlero.sidebar";
 
 /**

@@ -1,3 +1,4 @@
+import { windowStorage as localStorage } from "./window-storage.ts";
 const SIZE_STORAGE = "codlero.size.";
 const KEY_STEP = 16;
 

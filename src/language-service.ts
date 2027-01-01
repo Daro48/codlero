@@ -1,5 +1,5 @@
 import {invoke} from "@tauri-apps/api/core"
-import {listen} from "@tauri-apps/api/event"
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {editor,languages,IDisposable,CancellationToken,IPosition} from "monaco-editor"
 import {getMonaco,getActiveEditor} from "./editor-api"
 import {diagnostics,publish,status,family,position,range,relative,currentVersion,documentKey,renameTargets} from "./language-core"
@@ -326,7 +326,7 @@ export function createLanguageService(context:{projectPath:()=>string}){
       },{signal:events.signal})
     }
     try{
-      const off=await listen<Message>("codlero:lsp-event",e=>receive(e.payload))
+      const off=await getCurrentWindow().listen<Message>("codlero:lsp-event",e=>receive(e.payload))
       if(dead){off();return}
       subscriptions.push({dispose:off})
       listening=true

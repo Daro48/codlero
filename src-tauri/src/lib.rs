@@ -14,13 +14,15 @@ mod sidecar;
 mod terminal;
 
 use std::{
+    collections::HashMap,
+    sync::Mutex,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
 
 use chats::check_id;
 use project::Project;
@@ -111,23 +113,58 @@ fn list_chats(app: AppHandle) -> Result<Vec<chats::Summary>, String> {
     Ok(chats::list(&chats_dir(&app)?))
 }
 
+// Ein geladener Verlauf bleibt im Frontend-Cache und kann später erneut
+// gespeichert werden. Bis zum Schließen darf nur ein Fenster ihn bearbeiten.
+#[derive(Default)]
+struct ChatOwners(Mutex<HashMap<String, String>>);
+
+#[test]
+fn chat_ist_nach_fensterschluss_wieder_frei() {
+    let owners = ChatOwners::default();
+    owners.claim("main", "abc").unwrap();
+    owners.claim("project-1", "xyz").unwrap();
+    assert!(owners.claim("project-1", "abc").is_err());
+    owners.release("main");
+    owners.claim("project-1", "abc").unwrap();
+    assert!(owners.claim("project-2", "xyz").is_err());
+}
+
+impl ChatOwners {
+    fn claim(&self, label: &str, id: &str) -> Result<(), String> {
+        check_id(id)?;
+        let mut owners = self.0.lock().unwrap();
+        let owner = owners.entry(id.to_owned()).or_insert_with(|| label.to_owned());
+        if owner != label {
+            return Err("Dieser Chat ist in einem anderen Fenster geöffnet.".into());
+        }
+        Ok(())
+    }
+
+    fn release(&self, label: &str) {
+        self.0.lock().unwrap().retain(|_, owner| owner != label);
+    }
+}
+
 #[tauri::command]
-fn load_chat(app: AppHandle, id: String) -> Result<Value, String> {
+fn load_chat(window: WebviewWindow, app: AppHandle, id: String) -> Result<Value, String> {
+    window.state::<ChatOwners>().claim(window.label(), &id)?;
     chats::load(&chats_dir(&app)?, &id)
 }
 
 #[tauri::command]
-fn save_chat(app: AppHandle, chat: Value) -> Result<(), String> {
+fn save_chat(window: WebviewWindow, app: AppHandle, chat: Value) -> Result<(), String> {
+    window.state::<ChatOwners>().claim(window.label(), chat["id"].as_str().unwrap_or_default())?;
     chats::save(&chats_dir(&app)?, &chat)
 }
 
 #[tauri::command]
-async fn delete_chat(app: AppHandle, sidecar: State<'_, Sidecar>, id: String) -> Result<(), String> {
+async fn delete_chat(window: WebviewWindow, app: AppHandle, sidecar: State<'_, Sidecar>, id: String) -> Result<(), String> {
+    window.state::<ChatOwners>().claim(window.label(), &id)?;
     let dir = chats_dir(&app)?;
     chats::delete(&dir, &id)?;
     images::delete_all(&dir, &id)?;
     sidecar
-        .send_if_running(&json!({ "type": "close", "prefix": format!("{id}:") }))
+        .send_if_running(&json!({ "type": "close", "prefix": format!("{}/{id}:", window.label()) }))
         .await
 }
 
@@ -250,11 +287,13 @@ async fn login_chatgpt(sidecar: State<'_, Sidecar>) -> Result<(), String> {
 
 #[tauri::command]
 async fn send_message(
+    window: WebviewWindow,
     app: AppHandle,
     sidecar: State<'_, Sidecar>,
     request: SendRequest,
 ) -> Result<(), String> {
     let chat_id = check_id(&request.chat_id)?;
+    window.state::<ChatOwners>().claim(window.label(), chat_id)?;
     let project = project_dir(&app, &request.project_path)?;
     let (agent, cwd) = match &request.worker {
         Some(Worker { plan_id, agent_id }) => {
@@ -278,7 +317,7 @@ async fn send_message(
     sidecar
         .send(&json!({
             "type": "send",
-            "agent": agent,
+            "agent": format!("{}/{agent}", window.label()),
             "cwd": cwd,
             "project": project,
             "title": request.title,
@@ -295,20 +334,21 @@ async fn send_message(
 }
 
 #[tauri::command]
-async fn cancel_agent(sidecar: State<'_, Sidecar>, agent: String) -> Result<(), String> {
-    sidecar.send_if_running(&json!({ "type": "cancel", "agent": agent })).await
+async fn cancel_agent(window: WebviewWindow, sidecar: State<'_, Sidecar>, agent: String) -> Result<(), String> {
+    sidecar.send_if_running(&json!({ "type": "cancel", "agent": format!("{}/{agent}", window.label()) })).await
 }
 
 /// Beantwortet eine Anfrage, auf die ein Agent wartet, etwa nach einer Erlaubnis oder dem Terminal.
 #[tauri::command]
 async fn answer_agent(
+    window: WebviewWindow,
     sidecar: State<'_, Sidecar>,
     agent: String,
     request_id: String,
     answer: Value,
 ) -> Result<(), String> {
     sidecar
-        .send_if_running(&json!({ "type": "answer", "agent": agent, "requestId": request_id, "answer": answer }))
+        .send_if_running(&json!({ "type": "answer", "agent": format!("{}/{agent}", window.label()), "requestId": request_id, "answer": answer }))
         .await
 }
 
@@ -317,6 +357,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .manage(ChatOwners::default())
         .manage(Terminals::default())
         .manage(files::Projects::default())
         .manage(file_watch::Watches::default())
@@ -325,8 +366,16 @@ pub fn run() {
             let handle = app.handle().clone();
             app.manage(Sidecar::new(
                 sidecar_script("agent-host.mjs"),
-                Arc::new(move |event| {
-                    if let Err(err) = handle.emit(AGENT_EVENT, event) {
+                Arc::new(move |mut event| {
+                    let result = if let Some(key) = event["agent"].as_str() {
+                        let Some((label, agent)) = key.split_once('/') else { return };
+                        let label = label.to_owned();
+                        event["agent"] = json!(agent);
+                        handle.emit_to(label, AGENT_EVENT, event)
+                    } else {
+                        handle.emit(AGENT_EVENT, event)
+                    };
+                    if let Err(err) = result {
                         eprintln!("Ereignis ging verloren: {err}");
                     }
                 }),
@@ -387,6 +436,20 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
+            if let RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } = &event {
+                cli::discard(app, label);
+                app.state::<ChatOwners>().release(label);
+                app.state::<Terminals>().close_window(label);
+                app.state::<file_watch::Watches>().close_window(label);
+                lsp::close_window(&app.state::<lsp::LspState>(), label);
+                let handle = app.clone();
+                let prefix = format!("{label}/");
+                tauri::async_runtime::spawn(async move {
+                    let _ = handle.state::<Sidecar>().send_if_running(
+                        &json!({ "type": "close", "prefix": prefix })
+                    ).await;
+                });
+            }
             if let RunEvent::Exit = event {
                 lsp::shutdown_all(&app.state::<lsp::LspState>());
                 app.state::<file_watch::Watches>().clear();

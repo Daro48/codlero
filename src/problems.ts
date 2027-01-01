@@ -1,6 +1,28 @@
 import "./problems.css"
 import {diagnostics,type Report} from "./language-core"
 
+const sharedIcons = Object.values(import.meta.glob<{
+  icon(name: string, size?: number): SVGSVGElement
+}>("./ui-icon[s].ts", { eager: true }))[0]
+
+function severityIcon(severity: "error" | "warning" | "info") {
+  const names = {error:"circle-x", warning:"triangle-alert", info:"info"}
+  if (sharedIcons) return sharedIcons.icon(names[severity])
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
+  const path = document.createElementNS(svg.namespaceURI, "path")
+  const circle = "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0"
+  path.setAttribute("d", {
+    error: circle+"M9 9l6 6m0-6-6 6",
+    info: circle+"M12 11v5m0-9v.1",
+    warning:"M12 3 2 21h20ZM12 10v4m0 3v.1"
+  }[severity])
+  for (const [key,value] of Object.entries({width:"16",height:"16",viewBox:"0 0 24 24",
+    fill:"none",stroke:"currentColor","stroke-width":"1.75","stroke-linecap":"round","aria-hidden":"true"}))
+    svg.setAttribute(key,value)
+  svg.append(path)
+  return svg
+}
+
 export function createProblemsPanel(root:HTMLElement,context:{projectPath:()=>string}) {
   const panel=document.createElement("section")
   panel.className="problems-panel"
@@ -35,6 +57,7 @@ export function createProblemsPanel(root:HTMLElement,context:{projectPath:()=>st
         button.dataset.problem=JSON.stringify([path,line,column,message])
         if(button.dataset.problem===focus)restore=button
         label.textContent=labels[severity]+" "+line+":"+column
+        label.prepend(severityIcon(severity))
         button.append(label,message)
         button.onclick=()=>window.dispatchEvent(new CustomEvent("codlero:open-file",{detail:{projectPath,path,line,column}}))
         group.append(button)
@@ -44,7 +67,7 @@ export function createProblemsPanel(root:HTMLElement,context:{projectPath:()=>st
     if(!fragment.childNodes.length)fragment.append(diagnostics.files.size?"Keine passenden Meldungen":"Keine Probleme gemeldet")
     list.replaceChildren(fragment)
     restore?.focus({preventScroll:true})
-    panel.querySelector("strong")!.textContent=counts.error+" Fehler · "+counts.warning+" Warnungen · "+counts.info+" Hinweise"
+    panel.querySelector("strong")!.textContent=counts.error+" Fehler · "+counts.warning+(counts.warning===1?" Warnung · ":" Warnungen · ")+counts.info+(counts.info===1?" Hinweis":" Hinweise")
     panel.querySelector("footer")!.textContent=[...diagnostics.statuses.values()].join(" · ")
   }
   let frame=0

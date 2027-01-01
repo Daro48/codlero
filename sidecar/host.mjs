@@ -9,11 +9,11 @@ import { createBoard } from "./team.mjs";
 import { createTerminalTools } from "./terminal-tool.mjs";
 
 /**
- * @typedef {{ id: string, params?: { id: string, value: string }[] }} Model
+ * @typedef {{ id: string, ask?: boolean, params?: { id: string, value: string }[] }} Model
  * @typedef {{
  *   agent: string, cwd: string, apiKey: string, model: Model, text: string,
  *   images?: { data: string, mimeType: string }[],
- *   resumeId?: string | null, readOnly?: boolean, once?: boolean,
+ *   resumeId?: string | null, readOnly?: boolean, ask?: boolean, once?: boolean,
  *   project?: string, title?: string, task?: string,
  * }} SendCommand `project`, `title` und `task` sehen die anderen Agenten im selben Projekt.
  * @typedef {{ agent: any, cwd: string, config: string }} Session
@@ -430,7 +430,8 @@ export function createHost({ sdk, emit, runCodex: runOpenAI = runCodex }) {
   }
 
   /** @param {SendCommand} command */
-  function customTools({ agent: key, cwd, readOnly }) {
+  function customTools({ agent: key, cwd, readOnly, ask: asking }) {
+    if (asking) return {};
     const terminalTools = createTerminalTools(async (lines, signal) => {
       const answer = /** @type {any} */ (await ask(key, { type: "terminal", lines }, signal));
       return { text: typeof answer?.text === "string" ? answer.text : null };
@@ -453,22 +454,22 @@ export function createHost({ sdk, emit, runCodex: runOpenAI = runCodex }) {
    */
   async function openSession(command) {
     const { agent: key, cwd, apiKey, model, resumeId, readOnly } = command;
-    const config = JSON.stringify([apiKey, model, Boolean(readOnly)]);
+    const config = JSON.stringify([apiKey, model, Boolean(readOnly), Boolean(command.ask)]);
     const existing = sessions.get(key);
     if (existing && existing.cwd === cwd && existing.config === config) return existing;
 
-    const previousId = existing?.cwd === cwd ? existing.agent.agentId : resumeId;
+    const previousId = command.ask ? null : existing?.cwd === cwd ? existing.agent.agentId : resumeId;
     await closeSession(key);
 
     const options = {
       apiKey,
       model,
-      tools: readOnly ? READ_ONLY_TOOLS : WORK_TOOLS,
+      tools: command.ask ? ["read", "grep", "glob", "ls"] : readOnly ? READ_ONLY_TOOLS : WORK_TOOLS,
       local: {
         cwd,
         // autoReview darf hier nicht stehen, sonst entscheidet das SDK selbst, statt zu fragen.
         /** @param {Record<string, any>} request @param {{ signal?: AbortSignal }} [context] */
-        onToolApproval: (request, context) => approve(key, request, context?.signal),
+        onToolApproval: (request, context) => command.ask ? Promise.resolve({ kind: "rejected", reason: "Ask erlaubt nur Lesen." }) : approve(key, request, context?.signal),
         customTools: customTools(command),
       },
     };
@@ -562,14 +563,19 @@ export function createHost({ sdk, emit, runCodex: runOpenAI = runCodex }) {
 
     /** @type {Turn} */
     const turn = { run: undefined, cancelled: false, over: new AbortController() };
+    // Ask läuft einmalig und übernimmt weder Sitzungsrechte noch Teamwerkzeuge.
+    if (command.model.ask === true || command.ask) {
+      const { ask: _, ...model } = command.model;
+      command = { ...command, model, ask: true, readOnly: true, once: true, resumeId: null };
+    }
     active.set(key, turn);
-    board.join(command);
+    if (!command.ask) board.join(command);
     emit({ type: "started", agent: key });
 
     const outcome = await runTurn(command, turn);
     turn.over.abort();
     withdrawAll(key);
-    board.leave(key);
+    if (!command.ask) board.leave(key);
     if (command.once) {
       // Erst schließen, dann melden: Danach wird der Arbeitsordner des Agenten gelöscht.
       await closeSession(key).catch((err) => console.error("Schließen fehlgeschlagen:", err));

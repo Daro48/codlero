@@ -1,3 +1,4 @@
+import { askChats } from "./plan.ts";
 import type { createApprovals } from "./approvals.ts";
 import { createImageInput } from "./images.ts";
 import type { Chat, Entry } from "./types.ts";
@@ -32,7 +33,27 @@ export function createPane(chat: Chat, approvals: ReturnType<typeof createApprov
   );
   const detachApprovals = approvals.attach(part(".approvals"), message, chatId);
 
+  const ask = document.createElement("button");
+  ask.type = "button";
+  ask.className = "ask-toggle";
+  ask.textContent = "Ask";
+  part(".agents").after(ask);
+  function renderAsk(busy: boolean) {
+    const enabled = askChats.has(chatId());
+    ask.disabled = busy;
+    ask.setAttribute("aria-pressed", String(enabled));
+    ask.title = enabled ? "Ask aktiv – nur Fragen beantworten. Zum Arbeiten ausschalten."
+      : "Ask einschalten – Fragen stellen, ohne das Projekt zu ändern";
+    message.placeholder = enabled ? "Frage stellen – keine Änderungen" : "Nachricht schreiben …";
+  }
+  ask.onclick = () => {
+    if (askChats.has(chatId())) askChats.delete(chatId());
+    else askChats.add(chatId());
+    renderAsk(false);
+  };
+
   const pane = {
+    renderAsk,
     chat,
     /** Was vom Verlauf gerade gezeichnet ist. */
     nodes: new Map<Entry, HTMLElement>(),
@@ -57,5 +78,12 @@ export function createPane(chat: Chat, approvals: ReturnType<typeof createApprov
       root.remove();
     },
   };
+  message.placeholder = "Nachricht schreiben …";
+  renderAsk(false);
+  message.title = "Enter sendet, Umschalt+Enter fügt eine neue Zeile ein";
+  message.setAttribute("aria-description", message.title);
+  pane.cancelButton.textContent = "Stoppen";
+  pane.title.id = `chat-title-${crypto.randomUUID()}`;
+  pane.view.setAttribute("aria-labelledby", pane.title.id);
   return pane;
 }

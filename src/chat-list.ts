@@ -1,4 +1,4 @@
-import { cleanTitle, filterChats, groupChats, timeLabel } from "./chat-groups.ts";
+import { chatLabel, cleanTitle, filterChats, groupChats, timeLabel } from "./chat-groups.ts";
 import type { ChatSummary } from "./types.ts";
 import { button, make } from "./view.ts";
 
@@ -71,7 +71,10 @@ function createRow(id: string, { open, remove }: ChatListContext) {
     time.textContent = timeLabel(chat.updatedAt, now);
     // Der Zustand der Agenten ist wichtiger und braucht den Platz.
     time.hidden = Boolean(work);
-    openButton.title = `${chat.title}\nUmbenennen mit Doppelklick oder F2`;
+    const details = chatLabel(chat, work, visible && !active, time.textContent);
+    openButton.setAttribute("aria-label", details);
+    openButton.setAttribute("aria-keyshortcuts", "F2");
+    openButton.title = `${details}\nUmbenennen mit Doppelklick oder F2`;
     if (active) openButton.setAttribute("aria-current", "true");
     else openButton.removeAttribute("aria-current");
 

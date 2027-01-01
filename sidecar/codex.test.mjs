@@ -100,26 +100,39 @@ function simulatedHost() {
   return state;
 }
 
+test("Ask startet isoliert und verweigert Arbeitswerkzeuge und Freigaben", async t => {
+  const state = simulatedHost();
+  const { call, request, stop } = await server(t)(state.tools, false, "codex:x", undefined, true);
+  for (const name of workNames) assert.equal((await call(name, { path: "test.txt", content: "neu" })).success, false);
+  assert.equal((await call("read_project", { path: "package.json" })).success, true);
+  assert.equal((await request("item/commandExecution/requestApproval", { command: "echo neu > test.txt" })).decision, "decline");
+  assert.deepEqual(state.writes, []);
+  await stop();
+});
+
 function server(t) {
   let child;
   const mock = t.mock.method(childProcess, "spawn", () => child);
   syncBuiltinESMExports();
   t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
-  return async (tools, readOnly = false, resumeId, threadError) => {
+  return async (tools, readOnly = false, resumeId, threadError, ask = false) => {
     child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill() {} });
     const events = [], messages = [];
     const abort = new AbortController();
     child.stdin.on("data", data => messages.push(JSON.parse(data)));
-    const run = runCodex({ agent: "Codex", cwd: process.cwd(), text: "Los", readOnly, resumeId },
+    const run = runCodex({ agent: "Codex", cwd: process.cwd(), text: ask ? "Überschreibe test.txt" : "Los", ask, readOnly, resumeId },
       event => events.push(event), async () => ({ kind: "approved" }), abort.signal, tools);
     const send = msg => child.stdout.write(JSON.stringify(msg) + "\n");
     send({ id: 1, result: {} });
     send({ id: 2, result: { account: { type: "chatgpt" } } });
     const thread = messages.at(-1);
-    assert.equal(thread.method, resumeId ? "thread/resume" : "thread/start");
+    assert.equal(thread.method, resumeId && !ask ? "thread/resume" : "thread/start");
     assert.equal(thread.params.sandbox, "read-only");
-    assert.equal(thread.params.approvalPolicy, readOnly ? "never" : "on-request");
-    if (resumeId) {
+    assert.equal(thread.params.approvalPolicy, ask || readOnly ? "never" : "on-request");
+    if (ask) {
+      assert.deepEqual(thread.params.dynamicTools.map(tool => tool.name), ["read_project"]);
+      assert.ok(mock.mock.calls.at(-1).arguments[1].includes("features.shell_tool=false"));
+    } else if (resumeId) {
       assert.equal(thread.params.threadId, "x");
       assert.ok(!Object.hasOwn(thread.params, "dynamicTools"));
     } else {
@@ -138,7 +151,9 @@ function server(t) {
     const request = async (method, params) => {
       const id = seq++;
       send({ id, method, params });
-      await new Promise(resolve => setImmediate(resolve));
+      for (let i = 0; i < 100 && !messages.some(msg => msg.id === id); i++) {
+        await new Promise(resolve => setTimeout(resolve, 2));
+      }
       return messages.find(msg => msg.id === id)?.result;
     };
     const call = (tool, args, extra) => request("item/tool/call",

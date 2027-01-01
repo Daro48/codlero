@@ -9,8 +9,18 @@ export function observeTheme(monaco: Monaco) {
       monaco.editor.defineTheme(dark ? "codlero-dark" : "codlero-light", {
         base: dark ? "vs-dark" : "vs",
         inherit: true,
-        rules: [],
+        rules: [
+          { token:"comment", foreground:dark ? "9CA6B4" : "626973", fontStyle:"italic" },
+          { token:"keyword", foreground:dark ? "E39AE0" : "922085" },
+          { token:"number", foreground:dark ? "F0B27A" : "974600" },
+          { token:"string", foreground:dark ? "A5D998" : "206C30" },
+          { token:"type", foreground:dark ? "6FD0D8" : "096875" },
+        ],
         colors: {
+          "editorLineNumber.activeForeground": dark ? "#e1e7f2" : "#26354a",
+          "editor.inactiveSelectionBackground": dark ? "#86aef526" : "#2457b51e",
+          "editorIndentGuide.background1": dark ? "#31343b" : "#e6e9ef",
+          "editorIndentGuide.activeBackground1": dark ? "#626b79" : "#adb9ca",
           "editor.background": dark ? "#17181b" : "#ffffff",
           "editor.foreground": dark ? "#e6e7ea" : "#1a1c21",
           "editorLineNumber.foreground": dark ? "#a3a8b2" : "#5b616b",

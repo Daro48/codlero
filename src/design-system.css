@@ -1,0 +1,254 @@
+:root {
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --font-xs: 11px;
+  --font-sm: 12px;
+  --font-ui: 13px;
+  --font-md: 14px;
+  --font-lg: 16px;
+  --control-height: 30px;
+  --toolbar-height: 38px;
+  --transition-fast: 140ms;
+  --focus-ring: var(--blue);
+  --surface-raised: #ffffff;
+  --surface-subtle: #f1f3f5;
+  --success: #12663f;
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #f8f9fa;
+  --border: #e0e3e7;
+  --text: #1a1c21;
+  --muted: #535b66;
+  --accent: #c8102e;
+  --on-accent: #ffffff;
+  --blue: #2457b5;
+  --danger: #a3161f;
+  --warning: #8a5300;
+
+  /* Abgeleitete Flächen */
+  --hover: #f2f4f8;
+  --field-border: #818792;
+  --accent-soft: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  --blue-soft: color-mix(in srgb, var(--blue) 9%, var(--surface));
+  --danger-soft: color-mix(in srgb, var(--danger) 7%, var(--surface));
+  --code-bg: #f2f4f6;
+
+  /* Rot und Blau als Fläche und als Schrift. Im Dunkeln braucht beides verschiedene Töne. */
+  --accent-text: var(--accent);
+  --accent-hover: color-mix(in srgb, var(--accent) 88%, var(--text));
+  --on-blue: var(--on-accent);
+
+  --handle: color-mix(in srgb, var(--muted) 45%, transparent);
+  --scrollbar: color-mix(in srgb, var(--muted) 50%, transparent);
+  --chat-image: url("./assets/background.svg");
+
+  --radius-small: var(--radius-sm);
+  --radius: var(--radius-md);
+  --radius-large: var(--radius-lg);
+  --shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 4px 16px rgb(0 0 0 / 6%);
+  --shadow-overlay: 0 8px 32px rgb(0 0 0 / 28%);
+
+  --topbar-height: 52px;
+  /* Höhe der Knöpfe und Felder in Kopfzeile, Seitenleiste und Eingabe. */
+  --control: var(--control-height);
+  --column: 760px;
+  --mono: "Cascadia Code", Consolas, ui-monospace, monospace;
+
+  font: var(--font-ui)/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+:where(#panes, .chat-view, .message-input, .agents, dialog, pre) {
+  scrollbar-width: thin;
+}
+
+@media (forced-colors: active) {
+  :root { scrollbar-color: auto; }
+}
+
+/* Dunkler Modus. Gleicher Charakter, nur mit fast schwarzen Flächen. theme.ts schaltet ihn um. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface-raised: #282b30;
+  --surface-subtle: #202328;
+  --success: #78dba5;
+  --bg: #15171a;
+  --surface: #1b1d21;
+  --border: #31343a;
+  --text: #e6e7ea;
+  --muted: #b0b6c0;
+  --accent: #d01a37;
+  --on-accent: #ffffff;
+  --blue: #86aef5;
+  --danger: #f58d8d;
+  --warning: #e3ad5c;
+
+  --hover: #24262b;
+  --field-border: #818995;
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  --blue-soft: color-mix(in srgb, var(--blue) 15%, var(--surface));
+  --danger-soft: color-mix(in srgb, var(--danger) 11%, var(--surface));
+  --code-bg: #202328;
+
+  --accent-text: #ff8994;
+  --accent-hover: #bb1631;
+  --on-blue: var(--bg);
+
+  --handle: color-mix(in srgb, var(--muted) 65%, transparent);
+  --scrollbar: color-mix(in srgb, var(--muted) 60%, transparent);
+  --chat-image: url("./assets/background-dark.svg");
+
+  --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 16px rgb(0 0 0 / 30%);
+  --shadow-overlay: 0 8px 32px rgb(0 0 0 / 44%);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Bedienelemente. Das versteckte Eingabefeld von xterm bleibt überall ausgenommen. */
+
+button,
+input,
+select,
+textarea:where(:not(.xterm-helper-textarea)) {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-3);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+button:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 7%, var(--hover));
+}
+
+input:disabled,
+textarea:disabled:where(:not(.xterm-helper-textarea)),
+button:disabled,
+select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+input,
+textarea:where(:not(.xterm-helper-textarea)) {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border-color: var(--field-border);
+}
+
+textarea:where(:not(.xterm-helper-textarea)) {
+  resize: none;
+  max-height: min(200px, 30vh);
+  field-sizing: content;
+}
+
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+:focus-visible:where(:not(.xterm-helper-textarea)) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.quiet {
+  border-color: transparent;
+  background: transparent;
+}
+
+.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+select {
+  background-color: var(--surface-raised);
+  padding: var(--space-1) var(--space-2);
+  border-color: var(--field-border);
+}
+
+:where(input:not([type]), input[type="text"], input[type="search"], input[type="password"], select):not(:disabled):hover {
+  border-color: var(--muted);
+}
+
+button.primary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-hover) 90%, black);
+}
+
+:where(.codlero-icon) {
+  flex: none;
+  vertical-align: middle;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
+}

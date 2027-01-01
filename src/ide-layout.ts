@@ -1,3 +1,4 @@
+import { windowStorage as localStorage } from "./window-storage.ts";
 import { createResizer } from "./ui-resize.ts";
 import "./ide-layout.css";
 
@@ -18,6 +19,57 @@ export function setupIdeLayout(signal: AbortSignal, hasEditor: boolean,
   const editor = byId("ide-editor");
   const chats = byId("ide-chats");
   const stage = byId("ide-stage");
+  const panes = byId("panes");
+  const jumps = document.createElement("nav");
+  jumps.id = "ide-chat-jumps";
+  jumps.setAttribute("aria-label", "Zu einem offenen Chat springen");
+  byId("ide-status").prepend(jumps);
+
+  function updateJumps() {
+    const rows = panes.querySelectorAll<HTMLElement>(":scope > .pane");
+    jumps.hidden = rows.length < 2 || panes.scrollHeight <= panes.clientHeight + 1;
+    if (jumps.hidden) return;
+    if (jumps.childElementCount !== rows.length) {
+      jumps.replaceChildren(...Array.from(rows, (_, i) => {
+        const button = document.createElement("button");
+        button.className = "quiet";
+        button.textContent = String(i + 1);
+        button.title = "Chat " + (i + 1);
+        button.setAttribute("aria-label", button.title);
+        button.onclick = () => {
+          const pane = panes.children[i];
+          pane?.scrollIntoView({ block: "start", inline: "nearest" });
+          pane?.querySelector<HTMLElement>(".message-input")?.focus({ preventScroll: true });
+        };
+        return button;
+      }));
+    }
+    rows.forEach((pane, i) => jumps.children[i].setAttribute("aria-current",
+      String(pane.classList.contains("pane-active"))));
+  }
+  const sizeObserver = new ResizeObserver(() => {
+    updateJumps();
+    if (!jumps.hidden) panes.querySelector(".pane-active")?.scrollIntoView({ block: "nearest" });
+  });
+  sizeObserver.observe(panes);
+  // Nur direkte Kinder beobachten, unabhängig von der Anzahl an Nachrichten.
+  const paneObserver = new MutationObserver(records => {
+    if (records.some(r => r.type === "childList")) observePanes();
+    updateJumps();
+  });
+  function observePanes() {
+    paneObserver.disconnect();
+    paneObserver.observe(panes, { childList: true });
+    for (const pane of Array.from(panes.children)) {
+      paneObserver.observe(pane, { attributeFilter: ["class"] });
+    }
+  }
+  observePanes();
+  signal.addEventListener("abort", () => {
+    sizeObserver.disconnect();
+    paneObserver.disconnect();
+    jumps.remove();
+  });
   const bottom = byId("ide-bottom");
   const terminal = byId("terminal-panel");
   const problemsButton = byId("ide-problems-button");

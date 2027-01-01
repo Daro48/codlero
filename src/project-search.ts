@@ -12,6 +12,10 @@ import {
 } from "./project-search-core";
 import "./project-search.css";
 
+const sharedIcons = Object.values(import.meta.glob<{
+  icon(name: string, size?: number): SVGSVGElement
+}>("./ui-icon[s].ts", { eager: true }))[0]
+
 export function createProjectSearch(
   root: HTMLElement,
   context: { projectPath: () => string },
@@ -47,6 +51,11 @@ export function createProjectSearch(
     panel.querySelectorAll("input");
   const [submit, stop, sensitive, word, regex, toggle, all, confirm, back] =
     panel.querySelectorAll("button");
+  if (sharedIcons) {
+    submit.setAttribute("aria-label", "Suchen");
+    submit.title = "Suchen";
+    submit.replaceChildren(sharedIcons.icon("search"));
+  }
   const list = panel.querySelector<HTMLElement>(".ps-list")!;
   const note = panel.querySelector<HTMLElement>(".ps-note")!;
   const status = panel.querySelector("output")!;
@@ -119,7 +128,7 @@ export function createProjectSearch(
         link.className = "ps-hit";
         link.title = group.path + " · " + hit.line + ":" + hit.column;
         const n = document.createElement("small");
-        n.textContent = String(hit.line);
+        n.textContent = `${hit.line}:${hit.column}`;
         const mark = document.createElement("mark");
         const { offset, length, preview: text } = hit;
         mark.textContent = text.slice(offset, offset + length);
@@ -144,7 +153,8 @@ export function createProjectSearch(
           code.insertBefore(after, mark.nextSibling);
         } else if (!replaceRow.hidden) {
           const single = document.createElement("button");
-          single.textContent = "↦";
+          if (sharedIcons) single.append(sharedIcons.icon("replace"));
+          else single.textContent = "↦";
           single.title = "Treffer ersetzen …";
           single.setAttribute("aria-label", single.title);
           single.onclick = () => void prepare([{ ...group, matches: [hit] }]);
@@ -216,7 +226,7 @@ export function createProjectSearch(
             count +
             " Treffer in " +
             groups.length +
-            " Dateien" +
+            (groups.length === 1 ? " Datei" : " Dateien") +
             (event.kind === "limited"
               ? " · Trefferlimit erreicht, nur angezeigte Treffer ersetzbar"
               : "") +

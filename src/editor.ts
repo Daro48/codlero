@@ -1,4 +1,6 @@
+import { windowStorage as localStorage } from "./window-storage.ts";
 import "./editor.css";
+import { fileIcon, uiIcon } from "./explorer-icons";
 import { invoke } from "@tauri-apps/api/core";
 import type { EditorDocumentKey, EditorEngine } from "./editor-engine";
 import { DocumentBuffer, readable, type FileData, type StorageIO } from "./editor-documents";
@@ -61,7 +63,7 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
   let running = false, projectVersion = 0;
   const play = button("Datei ausführen",runFile,"");
   play.className = "ed-play";
-  play.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4a1 1 0 0 1 1.53-.85l13 8a1 1 0 0 1 0 1.7l-13 8A1 1 0 0 1 6 20Z"/></svg>';
+  play.append(uiIcon("play"));
   const crumbs = element("div","crumbs");
   const info = element("div","info");
   const warning = element("div","warning");
@@ -74,13 +76,17 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
   const grip = splitter(grid,()=>current.state,()=>{ geometry(); schedule(); });
   grid.append(panes[0].node,grip,panes[1].node);
   bar.append(button("Speichern",save),button("Alle speichern",saveAll),
-    button("Tab wieder öffnen (Strg+Umschalt+T)",reopen,"↶"),
-    button("Vertikal teilen",()=>split("vertical"),"◫"),
-    button("Horizontal teilen",()=>split("horizontal"),"⬒"),
-    button("Eine Ansicht",()=>split("single"),"□"));
+    button("Tab wieder öffnen (Strg+Umschalt+T)",reopen),
+    button("Vertikal teilen",()=>split("vertical")),
+    button("Horizontal teilen",()=>split("horizontal")),
+    button("Eine Ansicht",()=>split("single")));
+  (["save","save-all","undo","columns","rows","square"] as const).forEach((name,i) =>
+    bar.children[i].replaceChildren(uiIcon(name)));
   bar.append(play);
   frame.append(tabs,bar,crumbs,warning,grid,info);
   root.append(frame);
+  const sizes = new ResizeObserver(layout);
+  panes.forEach(pane => sizes.observe(pane.node));
 
   function active() { return current.state.selected[current.state.active]; }
   function updatePlay() {
@@ -128,7 +134,20 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
     timer = window.setTimeout(()=>persist(current),250);
   }
   function layout() {
-    if (!disposed) panes.forEach(pane => { if (!pane.node.hidden) pane.engine?.layout(); });
+    if (disposed) return;
+    for (const pane of panes) {
+      if (pane.node.hidden || !pane.engine) continue;
+      const wide = pane.node.clientWidth >= 640;
+      if (pane.node.dataset.wide !== String(wide)) {
+        pane.node.dataset.wide = String(wide);
+        pane.engine.editor.updateOptions({
+          lineNumbersMinChars: wide ? 4 : 3, lineDecorationsWidth: 10,
+          minimap: { enabled: wide, renderCharacters: false, maxColumn: 80 },
+          padding: { top: 6, bottom: 6 },
+        });
+      }
+      pane.engine.layout();
+    }
   }
   function geometry() {
     const {direction,ratio} = current.state;
@@ -168,14 +187,25 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
       node.dataset.path = path;
       node.draggable = true;
       const doc = current.docs.get(path)?.buffer;
-      const label = (list.pinned.has(path) ? "◆ " : "") + (doc?.dirty ? "● " : "")
-        + (doc?.issue || current.errors.has(path) ? "⚠ " : "") + list.title(path);
-      const select = button(path + (doc?.dirty ? " (ungespeichert)" : ""),()=>open({projectPath:current.projectPath,path}),label);
+      const pinned = list.pinned.has(path);
+      const issue = doc?.issue || current.errors.has(path);
+      const label = path + (doc?.dirty ? " (ungespeichert)" : "") + (issue ? " (Problem)" : "");
+      const select = button(label,()=>open({projectPath:current.projectPath,path}),"");
+      select.append(fileIcon(path),element("span","filename",list.title(path)));
       select.setAttribute("aria-pressed",String(path === active()));
       node.classList.toggle("is-active",path === active());
-      node.append(select,button(list.pinned.has(path) ? "Loslösen" : "Anheften",()=>{
+      node.classList.toggle("is-dirty",!!doc?.dirty);
+      node.classList.toggle("has-issue",!!issue);
+      const pin = button(pinned ? "Loslösen" : "Anheften",()=>{
         list.pin(path); renderTabs(); schedule();
-      },list.pinned.has(path) ? "−" : "+"),button(path + " schließen",()=>close(current,path),"×"));
+        tabs.children[list.paths.indexOf(path)]?.querySelector<HTMLButtonElement>(".ed-pin")?.focus();
+      },"");
+      pin.className = "ed-pin";
+      pin.setAttribute("aria-pressed",String(pinned));
+      pin.append(uiIcon("pin"));
+      const remove = button(path + " schließen",()=>close(current,path),"");
+      remove.append(uiIcon("close"));
+      node.append(select,pin,remove);
       node.ondragstart = event => {
         dragged = path;
         event.dataTransfer?.setData("text/plain",path);
@@ -215,10 +245,22 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
       pane.node.setAttribute("aria-label","Ansicht " + (i + 1) + (file ? " · " + file : ""));
       const message = file ? p.errors.get(file) || "Datei wird geladen …" : "Datei im Explorer öffnen";
       pane.show(pane.node.hidden || !pane.engine ? undefined : entry?.model,state.positions[i].get(file),message);
+      if (!file) {
+        const empty = pane.node.querySelector(".ed-empty");
+        const hints = element("div","hints");
+        hints.append(element("strong","prompt",message),element("kbd","key","Strg + Umschalt + T"),"Letzten Tab wieder öffnen");
+        empty?.replaceChildren(hints);
+      }
     });
     rendering = false;
     renderTabs();
-    crumbs.textContent = path.split("/").join("  ›  ");
+    const parts = path.split("/");
+    const leaf = parts.pop();
+    crumbs.replaceChildren();
+    if (leaf) {
+      if (parts.length) crumbs.append(element("span","folders",parts.join(" › ")),uiIcon("chevron-right"));
+      crumbs.append(fileIcon(leaf),element("span","filename",leaf));
+    }
     crumbs.title = path;
     const doc = p.docs.get(path)?.buffer;
     const issue = doc?.issue || p.errors.get(path);
@@ -566,6 +608,7 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
     persist(current);
     disposed = true;
     clearTimeout(timer);
+    sizes.disconnect();
     controller.abort();
     dialog?.close();
     for (const p of projects.all.values()) {

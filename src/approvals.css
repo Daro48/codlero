@@ -126,7 +126,60 @@
   color: var(--danger);
 }
 
+.approval-owner {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border, #8885);
+  font-size: var(--font-sm, 12px);
+  overflow-wrap: anywhere;
+}
+.approval-card:not(:has(.approval-code)) .approval-owner { display: none; }
+.approval-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1, 4px);
+  margin-top: 6px;
+  color: var(--muted, inherit);
+  font-size: var(--font-sm, 12px);
+  font-variant-numeric: tabular-nums;
+}
+.approval-nav span { margin-right: auto; }
+.approval-card { overflow-wrap: anywhere; border-radius: var(--radius-lg, 10px); }
+.approval-card .approval-agent {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm, 4px);
+  background: color-mix(in srgb, var(--blue, Highlight) 10%, transparent);
+}
+.approval-card button {
+  min-height: var(--control-height, 30px);
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.approval-card .approval-choices > button:nth-child(2),
+.approval-form button {
+  border-color: var(--danger, #ca4545);
+  color: var(--danger, #ca4545);
+}
+.approval-card .approval-all {
+  font-size: var(--font-sm, 12px);
+  border: 1px dashed var(--border, #8888);
+}
+.approval-actions { flex-wrap: wrap; }
+.approval-list :focus-visible {
+  outline: 2px solid var(--focus-ring, var(--blue, Highlight));
+  outline-offset: -2px;
+}
+.approval-code > span {
+  padding-inline-start: 3ch;
+  text-indent: -2ch;
+  border-inline-start: 3px solid transparent;
+}
+.approval-code :is(.approval-added, .approval-removed) { border-color: currentColor; }
 .approval-code {
+  position: relative;
   max-height: 16vh;
   margin: 6px 0 0;
   padding: 8px 10px;

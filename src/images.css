@@ -8,9 +8,12 @@
 }
 
 .image-previews {
-  max-height: 30vh;
-  padding: 10px 14px 2px;
-  overflow-y: auto;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  padding: 8px 10px 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
 }
 
 .image-hint {
@@ -34,8 +37,32 @@
 }
 
 .image-gallery .image-slot {
-  width: 128px;
+  width: min(128px, 100%);
   height: 96px;
+}
+
+.composer .image-previews :is(.image-slot, .image-loading) {
+  width: 60px;
+  height: 60px;
+  flex: none;
+  border-radius: var(--radius-md, 6px);
+}
+
+.composer .image-remove {
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.image-slot .image-thumb:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--blue));
+  outline-offset: 1px;
+}
+
+@container chat-pane (max-height: 420px) {
+  .composer .image-previews :is(.image-slot, .image-loading) {
+    width: 34px;
+    height: 34px;
+  }
 }
 
 .image-loading,

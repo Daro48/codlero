@@ -227,19 +227,25 @@ const PLAN_STATUS: Record<PlanEntry["status"], string> = {
 function renderPlan(node: HTMLElement, plan: PlanEntry, actions: PlanActions) {
   node.className = "plan";
   node.dataset.status = plan.status;
-  const list = make("ul");
-  for (const task of plan.tasks) {
+  const list = node.querySelector("ul") ?? make("ul");
+  sync(list, plan.tasks.map(task => ({ ...task })), () => {
     const item = make("li");
     const details = make("details");
-    const summary = make("summary");
-    summary.append(make("strong", "", agentName(task.agent)), ` ${task.title}`);
-    details.append(summary, make("p", "message", task.instructions));
+    details.append(make("summary"), make("p", "message"));
     item.append(details);
-    list.append(item);
-  }
+    return item;
+  }, (item, task) => {
+    item.querySelector("summary")!.replaceChildren(make("strong", "", agentName(task.agent)), ` ${task.title}`);
+    updateText(item.querySelector("p")!, task.instructions);
+  });
   const head = make("div", "plan-head");
   head.append(make("strong", "", "Plan"), make("span", "status", PLAN_STATUS[plan.status]));
-  node.replaceChildren(head, list);
+  head.firstElementChild!.textContent = `Plan · ${plan.tasks.length} ${plan.tasks.length === 1 ? "Aufgabe" : "Aufgaben"}`;
+  if (!list.parentNode) node.replaceChildren(head, list);
+  else {
+    node.firstElementChild!.replaceWith(head);
+    while (list.nextSibling) list.nextSibling.remove();
+  }
 
   if (plan.status === "open") {
     const hint = make("p", "hint git-hint");
@@ -257,8 +263,68 @@ function renderPlan(node: HTMLElement, plan: PlanEntry, actions: PlanActions) {
   }
 }
 
+function updateText(node: Element, value: string) {
+  if (node.textContent !== value) node.textContent = value;
+}
+
+function agentHead(root: HTMLElement, chat: Chat, agent: string) {
+  let head = root.querySelector<HTMLElement>(".agent-head");
+  if (!head) {
+    head = make("span", "agent-head");
+    head.append(make("span", "agent-label"), make("span", "agent-model"));
+    root.prepend(head);
+  }
+  updateText(head.children[0], agentName(agent));
+  const model = chat.agents.find(item => item.id === agent)?.model.name;
+  updateText(head.children[1], model ? "Aktuell: " + model : "");
+}
+
+const toolStates = new Map([
+  ["running", "Läuft"], ["completed", "Abgeschlossen"], ["failed", "Fehler"],
+  ["stopped", "Gestoppt"], ["pending", "Wartet"],
+]);
+
+function activity(node: HTMLElement, chat: Chat, entry: Extract<Entry, { kind: "tools" }>) {
+  node.className = "tool agent-activity";
+  let details = node.querySelector("details");
+  if (!details) {
+    details = make("details");
+    const summary = make("summary");
+    summary.append(make("span", "activity-title"), make("span", "agent-status"));
+    details.append(summary, make("ol"));
+    node.replaceChildren(details);
+  }
+  const summary = details.querySelector("summary")!;
+  agentHead(summary, chat, entry.agent);
+  const list = details.querySelector("ol")!;
+  const counts = new Map<string, number>();
+  const names = new Set<string>();
+  entry.calls.forEach(({ name, status }, i) => {
+    counts.set(status, (counts.get(status) ?? 0) + 1);
+    names.add(name);
+    let row = list.children.item(i);
+    if (!row) {
+      row = make("li");
+      row.append(make("code"), make("span", "agent-status"));
+      list.append(row);
+    }
+    updateText(row.children[0], name);
+    row.children[1].setAttribute("data-state", status);
+    updateText(row.children[1], toolStates.get(status) ?? status);
+  });
+  while (list.children.length > entry.calls.length) list.lastElementChild!.remove();
+  const state = ["running", "failed", "pending", "stopped"].find(key => counts.has(key))
+    ?? (counts.size === 1 && counts.has("completed") ? "completed" : "idle");
+  node.dataset.status = state === "running" ? "running" : "idle";
+  const badge = summary.querySelector<HTMLElement>(".agent-status")!;
+  badge.dataset.state = state;
+  updateText(badge, [...counts].map(([key, n]) =>
+    (counts.size > 1 ? n + " × " : "") + (toolStates.get(key) ?? key)).join(" · "));
+  const preview = [...names].slice(0, 2).join(", ") + (names.size > 2 ? " …" : "");
+  updateText(summary.querySelector(".activity-title")!, entry.calls.length === 1 ? preview : `${entry.calls.length} Aufrufe · ${preview}`);
+}
+
 export function renderEntry(node: HTMLElement, chat: Chat, entry: Entry, actions: EntryActions) {
-  const label = (agent: string) => (chat.agents.length > 1 || agent !== "a1" ? agentName(agent) : "");
   node.hidden = false;
   switch (entry.kind) {
     case "user":
@@ -273,25 +339,27 @@ export function renderEntry(node: HTMLElement, chat: Chat, entry: Entry, actions
       const text = withoutPlan(entry.text);
       node.className = "message agent";
       node.hidden = !text.trim();
-      if (!node.firstChild) node.append(make("span", "agent-label"), make("div", "answer"));
-      const name = node.querySelector<HTMLElement>(".agent-label")!;
-      name.textContent = label(entry.agent);
-      name.hidden = !name.textContent;
+      if (!node.firstChild) node.append(make("div", "answer"));
+      agentHead(node, chat, entry.agent);
       renderAnswer(node.querySelector<HTMLElement>(".answer")!, text);
       break;
     }
-    case "tools": {
-      const counts = new Map<string, number>();
-      for (const { name } of entry.calls) counts.set(name, (counts.get(name) ?? 0) + 1);
-      const text = [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)).join(", ");
-      node.className = "tool";
-      node.dataset.status = entry.calls.some(({ status }) => status === "running") ? "running" : "idle";
-      node.textContent = [label(entry.agent), text].filter(Boolean).join(": ");
+    case "tools":
+      activity(node, chat, entry);
       break;
-    }
     case "note":
-      node.className = entry.error ? "note error" : "note";
-      node.textContent = entry.text;
+      node.className = entry.error ? "note error agent-note" : "note agent-note";
+      if (entry.text.length > 360 || entry.text.split("\n").length > 5) {
+        const details = node.querySelector("details") ?? make("details");
+        if (!details.firstChild) {
+          details.append(make("summary"), make("div"));
+          node.replaceChildren(details);
+        }
+        updateText(details.children[0], (entry.error ? "Fehler · " : "Hinweis · ") + entry.text.trim().slice(0, 96) + " …");
+        updateText(details.children[1], entry.text);
+      } else {
+        updateText(node, entry.text);
+      }
       break;
     case "plan":
       renderPlan(node, entry, actions);
