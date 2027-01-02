@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { rootFor, isOpen } from "./workspace/bridge.ts";
+import { planImports } from "./workspace/imports.ts";
+import { workspace } from "./workspace/workspace.ts";
 import { affected, canMove, child, inside, remap, selection, snapshot, topLevel, validName, type Change } from "./explorer-model.ts";
 import "./files.css";
 import { fileIcon, panelIcon, uiIcon } from "./explorer-icons";
@@ -77,7 +79,7 @@ function emptyState(name: IconName, titleText = "", noteText = "") {
 export function createFilesPanel(
   root: HTMLElement,
   context: { projectPath: () => string },
-): { refresh(): void; toggle(): void } {
+): { refresh(): void; toggle(): void; dispose(): void } {
   const collapse = iconButton("collapse", "Alle zuklappen", () => collapseAll(), "Alle Ordner zuklappen");
   const reload = iconButton("reload", "Neu laden", () => refresh());
   const close = iconButton("close", "Dateien schließen", () => toggle());
@@ -233,12 +235,14 @@ export function createFilesPanel(
   function setExpanded(path: string, open: boolean) {
     if (open) expanded.add(path);
     else expanded.delete(path);
+    ws.save(project, expanded);
     drawTree();
     if (open) void update([path, ...[...expanded].filter(p => p.startsWith(path + "/"))]);
   }
 
   function collapseAll() {
     expanded.clear();
+    ws.save(project, expanded);
     drawTree();
   }
 
@@ -307,7 +311,7 @@ export function createFilesPanel(
     project = projectPath;
     folders = new Map();
     folderErrors = new Map();
-    const state = states.get(project) ?? snapshot();
+    const state = states.get(project) ?? { ...snapshot(), expanded: new Set(ws.expanded(project)) };
     ({ expanded, selected, active, anchor } = state);
     restoreTop = project ? state.top : undefined;
     nodes = new Map();
@@ -321,13 +325,13 @@ export function createFilesPanel(
     side.hidden = collapse.disabled = reload.disabled = addFile.disabled = addFolder.disabled = !project;
     treeNote.textContent = "Wird geladen …";
     treeNote.hidden = false;
-    void syncWatch();
+
   }
 
   function refresh() {
     const projectPath = context.projectPath();
     if (projectPath !== project) reset(projectPath);
-    else if (project && watched !== project) void syncWatch();
+    ws.render();
     void load();
   }
 
@@ -360,35 +364,7 @@ export function createFilesPanel(
 
   const dirty = new Set<string>();
   let changeTimer = 0;
-  let watched = "";
-  let listening = false;
-  const syncWatch = coalesce(async () => {
-    const from = project;
-    if (watched && watched !== from) {
-      try {
-        await invoke("unwatch_project", { projectPath: watched });
-      } catch (error) {
-        report("Überwachung konnte nicht beendet werden. " + error);
-      }
-      watched = "";
-    }
-    if (!from || from !== project || watched === from) return;
-    try {
-      if (!listening) {
-        await getCurrentWindow().listen<Change>("codlero:file-changed", ({ payload }) => {
-          if (payload.projectPath !== project || project !== context.projectPath() || !project) return;
-          window.dispatchEvent(new CustomEvent("codlero:file-changed", { detail: payload }));
-          if (payload.projectPath === project) changed(payload);
-        });
-        listening = true;
-      }
-      if (from !== project) return;
-      await invoke("watch_project", { projectPath: from });
-      watched = from;
-    } catch (error) {
-      if (from === project) report("Dateiüberwachung ausgefallen. Bitte manuell neu laden. " + error);
-    }
-  });
+  const ws = workspace(context, head, refresh, changed, report);
 
   function changed(change: Change) {
     const map = (path: string) => remap(path, change);
@@ -397,6 +373,7 @@ export function createFilesPanel(
       anchor = map(anchor);
       selected = new Set([...selected].map(map).filter(Boolean));
       expanded = new Set([...expanded].map(map).filter(Boolean));
+      ws.save(project, expanded);
       for (const dir of expanded) if (inside(dir, change.path)) dirty.add(dir);
     }
     for (const dir of affected(change)) if (!dir || expanded.has(dir)) dirty.add(dir);
@@ -429,6 +406,47 @@ export function createFilesPanel(
     setActive(path);
   }
 
+  function ensureClean(projectPath: string, paths: string[]) {
+    let dirty: string[] | undefined;
+    const respond = (result: string[]) => {
+      if (!Array.isArray(result) || !result.every(p => typeof p === "string")) {
+        throw Error("Ungültiger Editorstatus.");
+      }
+      dirty = [...(dirty ?? []), ...result];
+    };
+    // Eine Einzeldateiabfrage kann offene Unterpfade eines Ordners nicht ausschließen.
+    const folder = folders.get(parentOf(paths[0]))?.find(entry => entry.path === paths[0])?.isDir;
+    if (folder) {
+      window.dispatchEvent(new CustomEvent("codlero:editor-dirty", { detail: {projectPath, paths, respond} }));
+    } else {
+      window.dispatchEvent(new CustomEvent("codlero:dirty-query", { detail: {
+        rootId: rootFor(projectPath).id, paths, respond
+      }}));
+    }
+    if (!dirty) throw Error("Editorstatus unbekannt. Bitte offene Dateien prüfen.");
+    if (dirty.length) throw Error("Zuerst Änderungen sichern: " + dirty.join(", "));
+  }
+
+  function preview(message: string, canApply: boolean) {
+    return new Promise<string>(resolve => {
+      const box = make("dialog", "files-dialog");
+      dialog = box;
+      const details = make("pre", "", message);
+      details.style.cssText = "max-height:45vh;overflow:auto;white-space:pre-wrap";
+      box.append(make("strong", "", "Importpfade prüfen"), details,
+        button("Abbrechen", "quiet", () => box.close()),
+        button("Nur verschieben", "quiet", () => box.close("move")));
+      if (canApply) box.append(button("Verschieben und anpassen", "", () => box.close("apply")));
+      box.onclose = () => {
+        if (dialog === box) dialog = undefined;
+        box.remove();
+        resolve(box.returnValue);
+      };
+      panel.append(box);
+      box.showModal();
+    });
+  }
+
   type Operation = "create_file" | "create_dir" | "move_entry" | "delete_entry" | "reveal_entry";
   async function run(command: Operation, paths: string[], target?: string, rename = false) {
     if (busy || !project || project !== context.projectPath()) return;
@@ -450,7 +468,33 @@ export function createFilesPanel(
             if (exists || successes.some(p => p.toLowerCase() === output.toLowerCase()))
               throw Error("Ziel existiert bereits: " + output);
           }
+          let edits: Awaited<ReturnType<typeof planImports>> = [];
+          if (newPath) {
+            let warning = "";
+            try {
+              edits = await planImports(path, newPath,
+                dir => invoke("list_dir", {projectPath, path:dir}),
+                file => invoke("read_file", {projectPath, path:file}));
+            } catch (error) { warning = "Importprüfung unvollständig. " + error; }
+            if (source !== folders || projectPath !== context.projectPath()) return;
+            if (warning || edits.length) {
+              const choice = await preview(warning || edits.map(e => [e.path,...e.preview].join("\n")).join("\n\n"), !!edits.length);
+              if (!choice) return;
+              if (choice !== "apply") edits = [];
+            }
+          }
+          if (source !== folders || projectPath !== context.projectPath()) return;
+          if (newPath || command === "delete_entry") ensureClean(projectPath, newPath ? [path,newPath] : [path]);
+          if (newPath && isOpen(projectPath,newPath) !== false) throw Error("Ziel im Editor geöffnet oder Editorstatus unbekannt.");
           await invoke(command, { projectPath, path, ...(newPath === undefined ? {} : { newPath }) });
+          for (const edit of edits) {
+            try {
+              if (source !== folders || projectPath !== context.projectPath()) throw Error("Projekt gewechselt");
+              ensureClean(projectPath, [edit.path]);
+              if (isOpen(projectPath,edit.path) !== false) throw Error("Datei im Editor geöffnet");
+              await invoke("write_file", {projectPath, path:edit.path, text:edit.text, expectedRevision:edit.expectedRevision});
+            } catch (error) { errors.push(edit.path + " – verschoben, Import nicht angepasst: " + error); }
+          }
           if (source !== folders) return;
           if (command === "reveal_entry") continue;
           touched.add(parentOf(path));
@@ -474,6 +518,7 @@ export function createFilesPanel(
           touched.add(dir);
         }
       }
+      ws.save(project, expanded);
       if (touched.size && !root.hidden) {
         await update(touched);
         if (source === folders && successes.length && tree.contains(document.activeElement))
@@ -688,6 +733,8 @@ export function createFilesPanel(
   });
 
   reset(context.projectPath());
+  ws.render();
   void load();
-  return { refresh, toggle };
+  queueMicrotask(() => void ws.resume());
+  return { refresh, toggle, dispose() { clearTimeout(changeTimer); ws.dispose(); } };
 }

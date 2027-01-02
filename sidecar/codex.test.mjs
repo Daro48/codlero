@@ -110,26 +110,49 @@ test("Ask startet isoliert und verweigert Arbeitswerkzeuge und Freigaben", async
   await stop();
 });
 
+test("Codex startet bei null frisch und isoliert Editoraufträge", async t => {
+  const start = server(t);
+  const tools = simulatedHost().tools;
+  for (const editor of [false, true]) {
+    const s = await start(tools, false, editor ? "codex:x" : null, undefined, false, editor);
+    if (editor) {
+      for (const name of [...workNames, "read_project", "task", "shell"]) {
+        assert.equal((await s.call(name, {})).success, false);
+      }
+      assert.equal((await s.request("item/commandExecution/requestApproval", { command: "echo x" })).decision, "decline");
+      assert.ok(!s.events.some(e => e.type === "session"));
+    }
+    await s.stop();
+  }
+});
+
 function server(t) {
   let child;
   const mock = t.mock.method(childProcess, "spawn", () => child);
   syncBuiltinESMExports();
   t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
-  return async (tools, readOnly = false, resumeId, threadError, ask = false) => {
+  return async (tools, readOnly = false, resumeId, threadError, ask = false, editor = false) => {
     child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill() {} });
     const events = [], messages = [];
     const abort = new AbortController();
     child.stdin.on("data", data => messages.push(JSON.parse(data)));
-    const run = runCodex({ agent: "Codex", cwd: process.cwd(), text: ask ? "Überschreibe test.txt" : "Los", ask, readOnly, resumeId },
+    const run = runCodex({ agent: "Codex", cwd: process.cwd(), text: ask ? "Überschreibe test.txt" : "Los", ask, editor, readOnly, resumeId },
       event => events.push(event), async () => ({ kind: "approved" }), abort.signal, tools);
     const send = msg => child.stdout.write(JSON.stringify(msg) + "\n");
     send({ id: 1, result: {} });
     send({ id: 2, result: { account: { type: "chatgpt" } } });
     const thread = messages.at(-1);
-    assert.equal(thread.method, resumeId && !ask ? "thread/resume" : "thread/start");
+    assert.equal(thread.method, resumeId && !ask && !editor ? "thread/resume" : "thread/start");
     assert.equal(thread.params.sandbox, "read-only");
-    assert.equal(thread.params.approvalPolicy, ask || readOnly ? "never" : "on-request");
-    if (ask) {
+    assert.equal(thread.params.approvalPolicy, ask || editor || readOnly ? "never" : "on-request");
+    if (editor) {
+      assert.equal(thread.params.ephemeral, true);
+      assert.deepEqual(thread.params.dynamicTools, []);
+      const flags = mock.mock.calls.at(-1).arguments[1];
+      for (const key of ["shell_tool", "unified_exec", "multi_agent", "multi_agent_v2"]) {
+        assert.ok(flags.includes("features." + key + "=false"));
+      }
+    } else if (ask) {
       assert.deepEqual(thread.params.dynamicTools.map(tool => tool.name), ["read_project", "list_project", "find_project", "search_project", "stat_project"]);
       assert.ok(mock.mock.calls.at(-1).arguments[1].includes("features.shell_tool=false"));
     } else if (resumeId) {

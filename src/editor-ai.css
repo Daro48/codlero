@@ -1,0 +1,36 @@
+.editor-ai {
+  color: var(--fg, #eee);
+  background: var(--panel, #20232a);
+  border: 1px solid #8887;
+  border-radius: 12px;
+  padding: 0 18px 18px;
+  margin: auto;
+  width: min(760px, 90vw);
+  max-height: 84vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font: 14px/1.5 system-ui;
+  box-shadow: 0 14px 60px #0006;
+}
+.editor-ai::backdrop { background: #080b1266 }
+.editor-ai header, .editor-ai output { position: sticky; background: inherit; display: flex; align-items: center }
+.editor-ai header { top: 0; height: 54px; justify-content: space-between }
+.editor-ai output { top: 54px; white-space: pre-wrap }
+.editor-ai button, .editor-ai textarea {
+  color: inherit;
+  background: #8882;
+  padding: 6px 12px;
+  border: 1px solid #8886;
+  border-radius: 6px;
+  margin: 4px 6px 4px 0;
+}
+.editor-ai textarea { width: 100%; box-sizing: border-box; min-height: 80px; resize: vertical }
+.editor-ai button:enabled:hover, .editor-ai summary:hover { background: #8884 }
+.editor-ai button:disabled { opacity: .55 }
+.editor-ai label { display: flex; gap: 8px; padding: 4px }
+.editor-ai summary, .editor-ai label, .editor-ai button { cursor: pointer }
+.editor-ai summary { font-weight: 600; padding: 10px 0 }
+.editor-ai section { border-top: 1px solid #8885; padding: 10px 0 }
+.editor-ai pre { white-space: pre-wrap; tab-size: 4; margin: 3px 0; padding: 6px; user-select: text }
+.editor-ai .removed { background: #ef536324; border-left: 3px solid #e46b72 }
+.editor-ai .added { background: #25bc7924; border-left: 3px solid #43bd89 }

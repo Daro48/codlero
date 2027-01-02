@@ -1,3 +1,4 @@
+import {projectClient} from "./language-client"
 import {invoke} from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {editor,languages,IDisposable,CancellationToken,IPosition} from "monaco-editor"
@@ -26,6 +27,17 @@ function edit(item:any):languages.TextEdit{return {range:range(item.range),text:
 export function createLanguageService(context:{projectPath:()=>string}){
   let projectPath="",dead=false,generation=0,requestId=0,wire=0,ready=false,listening=false
   let monaco:Monaco
+  let client:ReturnType<typeof projectClient>|undefined
+  let rename:IDisposable|undefined
+  function fallback(enabled:boolean){
+    rename?.dispose()
+    rename=undefined
+    if(enabled&&!dead){
+      rename=monaco.languages.registerRenameProvider(tsSelector,tsRename)
+      for(const d of [monaco.typescript.typescriptDefaults,monaco.typescript.javascriptDefaults])
+        d.setDiagnosticsOptions({...d.getDiagnosticsOptions()})
+    }
+  }
   let available:Record<string,boolean>={}
   const subscriptions:IDisposable[]=[]
   const sessions=new Map<string,Connection>()
@@ -40,6 +52,11 @@ export function createLanguageService(context:{projectPath:()=>string}){
     const path=pathOf(model)
     if(!path)return
     const markers=monaco.editor.getModelMarkers({resource:model.uri})
+    if(client?.owns(path)&&/\.[cm]?[jt]sx?$/i.test(path)){
+      for(const name of ["typescript","javascript"])
+        if(markers.some(marker=>marker.owner===name))monaco.editor.setModelMarkers(model,name,[])
+      return
+    }
     const external=sessions.has(family(model.getLanguageId())??"")
     const items=markers.filter(m=>external?m.owner===owner:m.owner!==owner).map(m=>({
       line:m.startLineNumber,column:m.startColumn,message:m.message,
@@ -99,14 +116,6 @@ export function createLanguageService(context:{projectPath:()=>string}){
     const caps=s.capabilities,L=monaco.languages
     const selector=s.language==="typescript"?tsSelector:[s.language]
     const add=(...items:IDisposable[])=>s.subscriptions.push(...items)
-    if(s.language==="typescript"){
-      for(const defaults of [monaco.typescript.typescriptDefaults,monaco.typescript.javascriptDefaults]){
-        // Monaco 0.58 reads modeConfiguration only once, when a language first activates.
-        const original=defaults.getDiagnosticsOptions()
-        defaults.setDiagnosticsOptions({...original,noSemanticValidation:true,noSyntaxValidation:true,noSuggestionDiagnostics:true})
-        add({dispose:()=>defaults.setDiagnosticsOptions(original)})
-      }
-    }
     async function ask(model:Model,method:string,token:CancellationToken,p?:IPosition,extra={}):Promise<any>{
       const d=[...s.docs.values()].find(d=>d.model===model)
       if(!d||token.isCancellationRequested)return
@@ -210,6 +219,7 @@ export function createLanguageService(context:{projectPath:()=>string}){
   }}
 
   async function attach(model:Model){
+    client?.track(model)
     const path=pathOf(model),language=family(model.getLanguageId())
     if(!path||!language||!available[language]||dead)return
     if(context.projectPath()!==projectPath)return
@@ -251,12 +261,17 @@ export function createLanguageService(context:{projectPath:()=>string}){
     report(model)
   }
   function detach(model:Model){
+    client?.detach(model)
     const path=pathOf(model)
     if(path)publish({projectPath,path,items:[]})
     for(const s of sessions.values())for(const d of s.docs.values())if(d.model===model)close(s,d)
     removed.delete(model)
   }
   function reset(){
+    client?.dispose()
+    client=undefined
+    rename?.dispose()
+    rename=undefined
     generation++
     for(const s of sessions.values())stop(s)
     for(const path of diagnostics.files.keys())publish({projectPath:diagnostics.project,path,items:[]})
@@ -273,6 +288,8 @@ export function createLanguageService(context:{projectPath:()=>string}){
     diagnostics.select(project)
     if(!project)return
     const current=generation
+    fallback(true)
+    client=projectClient(monaco,projectPath,()=>current===generation&&context.projectPath()===projectPath&&!dead,pathOf,fallback)
     monaco.editor.getModels().forEach(report)
     if(!listening){
       status("error","Sprachserver-Ereignisse sind nicht verfügbar.")
@@ -280,8 +297,9 @@ export function createLanguageService(context:{projectPath:()=>string}){
     }
     void invoke<Record<string,boolean>>("lsp_detect",{projectPath}).then(found=>{
       if(current!==generation)return
-      available=found
-      for(const lang in names)status(lang,found[lang]?names[lang]+" bereit":
+      available={...found,typescript:false}
+      delete found.typescript
+      for(const lang in names)if(lang!=="typescript")status(lang,found[lang]?names[lang]+" bereit":
         servers[lang]+" fehlt oder ist nicht sicher verfügbar. "+(lang==="typescript"?"Monaco übernimmt.":names[lang]+" ohne LSP."))
       monaco.editor.getModels().forEach(attach)
     }).catch(e=>{if(current===generation)status("error","Servererkennung fehlgeschlagen: "+String(e))})
@@ -290,7 +308,7 @@ export function createLanguageService(context:{projectPath:()=>string}){
     monaco=await getMonaco()
     if(dead)return
     const E=monaco.editor
-    subscriptions.push(monaco.languages.registerRenameProvider(tsSelector,tsRename),
+    subscriptions.push(
       E.onDidCreateModel(attach),E.onWillDisposeModel(detach),
       E.onDidChangeModelLanguage(({model})=>{detach(model);void attach(model)}),
       E.onDidChangeMarkers(uris=>{for(const uri of uris){const m=E.getModel(uri);if(m)report(m)}}),
@@ -306,6 +324,7 @@ export function createLanguageService(context:{projectPath:()=>string}){
       window.addEventListener("codlero:"+type,event=>{
         const info=(event as CustomEvent).detail
         if(info.projectPath!==projectPath)return
+        if(type!=="editor-active")client?.changed()
         if(type==="editor-active"){
           const m=getActiveEditor()?.getModel()
           if(m)void attach(m)

@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "module": "ESNext", "moduleResolution": "Bundler", "jsx": "react-jsx",
+    "strict": true, "noEmit": true, "target": "ES2022",
+    "allowJs": true, "checkJs": true, "types": ["react", "react-dom"],
+    "paths": { "@/*": ["./src/*"] }
+  },
+  "include": ["src", "vite-env.d.ts"]
+}

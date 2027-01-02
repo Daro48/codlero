@@ -32,6 +32,13 @@ export function trackView(view: editor.IStandaloneCodeEditor) {
     views.add(view);
   };
   if (!views.size) activate();
+  else {
+    // Keep unfocused split views available when the active view closes.
+    const active = getActiveEditor()!;
+    views.add(view);
+    views.delete(active);
+    views.add(active);
+  }
   const focus = view.onDidFocusEditorWidget(activate);
   const text = view.onDidFocusEditorText(activate);
   view.onDidDispose(() => {

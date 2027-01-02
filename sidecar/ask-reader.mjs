@@ -128,6 +128,18 @@ function matcher({ query, regex, ignoreCase }) {
   if (!query || query.length > 4096) throw new Error("Suchbegriff mit 1 bis 4096 Zeichen erforderlich");
   const pattern = regex ? query : query.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
   const re = new RegExp(pattern, ignoreCase ? "iu" : "u");
+  // Ein verankerter Literalvergleich benötigt keinen VM-Timer pro Zeile.
+  const exact = query.startsWith("^") && query.endsWith("$") &&
+    !/[.*+?^${}()|[\]\\]/u.test(query.slice(1, -1));
+  if (regex && exact) {
+    const literal = query.slice(1, -1);
+    // Ein Abschnitt einer langen Zeile kann nie die ganze Zeile sein.
+    // Unicode-Faltung mit /iu vergleicht einzelne Codepoints (je 1–2 UTF-16-Einheiten).
+    return (value, partial) => {
+      if (partial || value.length > literal.length * 2) return undefined;
+      return (ignoreCase ? re.test(value) : value === literal) ? 0 : undefined;
+    };
+  }
   if (!regex) return value => re.exec(value)?.index;
   // Nur das Muster ist fremd. Begrenze auch katastrophales Backtracking.
   const context = createContext({ re });
@@ -143,6 +155,8 @@ async function* matchesInFile(root, path, match, check) {
   let pending = "", line = 1, column = 0;
   for await (const { bytes, offset, size } of blocks(root, path, 0, check)) {
     const last = offset + bytes.length === size;
+    // Der gepufferte Rest wurde bereits auf Zeilenumbrüche geprüft.
+    const scanned = pending.length;
     try {
       if (bytes.includes(0)) throw new Error();
       pending += decoder.decode(bytes, { stream: !last });
@@ -153,11 +167,11 @@ async function* matchesInFile(root, path, match, check) {
     let start = 0;
     while (start < pending.length) {
       check();
-      const nl = pending.indexOf("\n", start);
+      const nl = pending.indexOf("\n", Math.max(start, scanned));
       const fragment = nl < 0 && !last;
       if (fragment && pending.length - start < 65536) break;
       const value = pending.slice(start, nl < 0 ? undefined : nl).replace(/\r$/, "");
-      const index = match(value);
+      const index = match(value, fragment || column > 0);
       if (index !== undefined) {
         const left = Math.max(0, index - 100);
         yield { path, line, column: column + index + 1, preview: value.slice(left, left + 400),
@@ -199,6 +213,14 @@ async function* scan(root, kind, args, check) {
 export function projectTools(cwd, lifetime) {
   const pages = new Map();
   let pinnedRoot;
+  async function projectRoot() {
+    const root = await realpath(cwd);
+    const info = await stat(root, { bigint: true });
+    const key = JSON.stringify([root, String(info.dev), String(info.ino)]);
+    pinnedRoot ??= key;
+    if (!info.isDirectory() || key !== pinnedRoot) throw denied();
+    return root;
+  }
   lifetime?.addEventListener("abort", () => {
     for (const page of pages.values()) void page.iterator.return().catch(() => {});
     pages.clear();
@@ -226,9 +248,7 @@ export function projectTools(cwd, lifetime) {
         check();
         let page;
         try {
-          const root = await realpath(cwd);
-          pinnedRoot ??= root;
-          if (root !== pinnedRoot) throw denied();
+          const root = await projectRoot();
           if (kind === "read") return JSON.stringify(await read(root, args, check));
           if (kind === "stat") {
             const info = await stat(await locate(root, args.path));
@@ -277,6 +297,27 @@ export function projectTools(cwd, lifetime) {
     };
   }
   return {
+    project_context: {
+      description: "Relevante Ausschnitte anhand von Symbolen, Referenzen und Imports heuristisch suchen. Relative Pfade, begrenzter Teilindex. Für vollständige Suche search_project nutzen.",
+      inputSchema: {
+        type: "object", additionalProperties: false, required: ["query", "maxChars", "maxFiles"],
+        properties: { query: string, activePath: string, paths: { type: "array", items: string },
+          maxChars: { ...line, minimum: 0 }, maxFiles: { ...line, minimum: 0 } },
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      async execute(args, { signal } = {}) {
+        const stop = AbortSignal.any([lifetime, signal].filter(Boolean));
+        stop.throwIfAborted();
+        if (Object.keys(args).some(key => !["query", "activePath", "paths", "maxChars", "maxFiles"].includes(key)))
+          throw new Error("Ungültige Argumente");
+        const root = await projectRoot();
+        const { collectProjectContext } = await import("./project-context.mjs");
+        const result = await collectProjectContext(root, args, stop);
+        await projectRoot();
+        stop.throwIfAborted();
+        return JSON.stringify(result);
+      },
+    },
     read_project: tool("read", "UTF-8 abschnittsweise oder base64 für Binärdaten. offset in Bytes, startLine/endLine ab dort inklusive ab 1.", { offset: { ...line, minimum: 0 }, startLine: line, endLine: line, base64: boolean }, ["path"]),
     list_project: tool("list", "Ordner inklusive versteckter Einträge, optional rekursiv. Links separat öffnen.", listing),
     find_project: tool("find", "query in relativen Pfaden, standardmäßig rekursiv. Optional regex.", search),

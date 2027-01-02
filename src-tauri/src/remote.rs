@@ -102,7 +102,7 @@ pub async fn commit(project: &Path, message: &str) -> Result<(), String> {
 /// Lässt nur Adressen ohne eingebettete Zugangsdaten zu, denn Git speichert sie im Klartext.
 pub fn check_url(url: &str) -> Result<&str, String> {
     let url = url.trim();
-    let clean = !url.chars().any(|c| c.is_whitespace() || c.is_control());
+    let clean = !url.contains(['?', '#', '\\']) && !url.chars().any(|c| c.is_whitespace() || c.is_control());
     let has_path = |rest: &str, separator: char| {
         rest.split_once(separator)
             .is_some_and(|(host, path)| !host.is_empty() && !host.starts_with('-') && path.len() > 2)
@@ -157,16 +157,17 @@ fn explain(err: &str) -> String {
     if has(&["Could not resolve host", "Failed to connect"]) {
         return "Der Server ist nicht erreichbar. Prüfe deine Internetverbindung.".into();
     }
-    err.split(' ').map(without_login).collect::<Vec<_>>().join(" ")
+    "Push fehlgeschlagen. Prüfe den Branch, die Serveradresse und die Zugriffsrechte.".into()
 }
 
 /// Entfernt Zugangsdaten aus Adressen wie `https://name:token@host/…`.
 fn without_login(text: &str) -> String {
-    if let Some((scheme, rest)) = text.split_once("://")
-        && let Some((login, host)) = rest.split_once('@')
-        && !login.contains('/')
-    {
-        return format!("{scheme}://{host}");
+    let text = text.split(['?', '#']).next().unwrap_or_default();
+    if let Some((scheme, rest)) = text.split_once("://") {
+        let end = rest.find('/').unwrap_or(rest.len());
+        if let Some((_, host)) = rest[..end].rsplit_once('@') {
+            return format!("{scheme}://{host}{}", &rest[end..]);
+        }
     }
     text.to_string()
 }
@@ -288,6 +289,12 @@ mod tests {
     #[test]
     fn zeigt_keine_zugangsdaten() {
         assert_eq!(without_login("https://ich:geheim@github.com/a/b"), "https://github.com/a/b");
+        for suffix in ["?token=secret", "#secret"] {
+            let url = format!("https://a:b@c@host/repo{suffix}");
+            assert_eq!(without_login(&url), "https://host/repo");
+            assert!(check_url(&format!("https://host/repo{suffix}")).is_err());
+        }
+        assert!(!explain("remote: Bearer secret").contains("secret"));
         assert_eq!(without_login("git@github.com:a/b"), "git@github.com:a/b");
         assert!(!explain("fatal: 'https://ich:geheim@x.de/a' kaputt").contains("geheim"));
     }

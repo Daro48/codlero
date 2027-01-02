@@ -1,0 +1,75 @@
+{
+  "head": "05b528813cf3ba5c480757ad1b5e494cd452d277",
+  "branch": "codlero/8fd860bd-dfe9ccea-a4",
+  "started": "2027-01-01T16:38:04.486Z",
+  "node": "v24.14.1",
+  "platform": "win32",
+  "rows": [
+    {
+      "id": "QA-001",
+      "scenario": "Node, Sidecar und Rust",
+      "command": "npm test",
+      "status": "FAIL",
+      "stats": [
+        "ℹ tests 190",
+        "ℹ pass 188",
+        "ℹ fail 0",
+        "ℹ cancelled 0",
+        "ℹ skipped 2",
+        "ℹ todo 0",
+        "ℹ tests 58",
+        "ℹ pass 57",
+        "ℹ fail 1",
+        "ℹ cancelled 0",
+        "ℹ skipped 0",
+        "ℹ todo 0"
+      ],
+      "skips": [
+        "﹣ Agenten, Streaming und getrennte Freigaben im Browser (0.9867ms) # SKIP",
+        "﹣ Schmale Panels mit IPC-Testdaten bei 200 % (0.2226ms) # SKIP"
+      ],
+      "evidence": [
+        "✖ Große UTF-8-Datei, lange Zeile und Abschnittsgrenzen bleiben vollständig (5258.0144ms)",
+        "✖ failing tests:",
+        "✖ Große UTF-8-Datei, lange Zeile und Abschnittsgrenzen bleiben vollständig (5258.0144ms)",
+        "Error: Lesefehler ERR_SCRIPT_EXECUTION_TIMEOUT",
+        "✖ Große UTF-8-Datei, lange Zeile und Abschnittsgrenzen bleiben vollständig (5258.0144ms)",
+        "Error: Lesefehler ERR_SCRIPT_EXECUTION_TIMEOUT",
+        "at Object.execute (file:///C:/Users/danie/AppData/Local/de.codlero.app/worktrees/8fd860bd-dfe9ccea/a4/sidecar/ask-reader.mjs:273:31)",
+        "at async call (file:///C:/Users/danie/AppData/Local/de.codlero.app/worktrees/8fd860bd-dfe9ccea/a4/sidecar/ask-reader.test.mjs:18:57)",
+        "at async all (file:///C:/Users/danie/AppData/Local/de.codlero.app/worktrees/8fd860bd-dfe9ccea/a4/sidecar/ask-reader.test.mjs:22:20)",
+        "at async TestContext.<anonymous> (file:///C:/Users/danie/AppData/Local/de.codlero.app/worktrees/8fd860bd-dfe9ccea/a4/sidecar/ask-reader.test.mjs:45:16)",
+        "at async Test.run (node:internal/test_runner/test:1125:7)",
+        "at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)"
+      ],
+      "exit": 1,
+      "signal": null,
+      "at": "2027-01-01T16:40:06.014Z"
+    },
+    {
+      "id": "QA-002",
+      "scenario": "Node separat",
+      "command": "node --test tests/*.test.ts",
+      "status": "PASS",
+      "stats": [
+        "ℹ tests 190",
+        "ℹ pass 188",
+        "ℹ fail 0",
+        "ℹ cancelled 0",
+        "ℹ skipped 2",
+        "ℹ todo 0"
+      ],
+      "skips": [
+        "﹣ Agenten, Streaming und getrennte Freigaben im Browser (0.866ms) # SKIP",
+        "﹣ Schmale Panels mit IPC-Testdaten bei 200 % (19.0091ms) # SKIP"
+      ],
+      "evidence": [
+        "﹣ Agenten, Streaming und getrennte Freigaben im Browser (0.866ms) # SKIP",
+        "﹣ Schmale Panels mit IPC-Testdaten bei 200 % (19.0091ms) # SKIP"
+      ],
+      "exit": 0,
+      "signal": null,
+      "at": "2027-01-01T16:40:34.946Z"
+    }
+  ]
+}

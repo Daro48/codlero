@@ -9,8 +9,13 @@ fn entry() -> Result<Entry, String> {
     Entry::new(SERVICE, USER).map_err(describe)
 }
 
-fn describe(err: Error) -> String {
-    format!("Der Schlüsselspeicher ist nicht verfügbar: {err}")
+fn describe(_: Error) -> String {
+    "Der Schlüsselspeicher ist nicht verfügbar.".into()
+}
+
+#[test]
+fn hides_keyring_details() {
+    assert_eq!(describe(Error::NoEntry), "Der Schlüsselspeicher ist nicht verfügbar.");
 }
 
 pub fn load() -> Result<Option<String>, String> {

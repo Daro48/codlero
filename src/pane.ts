@@ -1,4 +1,6 @@
-import { askChats } from "./plan.ts";
+import { askChats, leadMode } from "./plan.ts";
+import { contextMenu } from "./context-sources.ts";
+import "./context-sources.css";
 import type { createApprovals } from "./approvals.ts";
 import { createImageInput } from "./images.ts";
 import type { Chat, Entry } from "./types.ts";
@@ -7,7 +9,7 @@ import type { Chat, Entry } from "./types.ts";
 export type Pane = ReturnType<typeof createPane>;
 
 /** Baut einen Bereich aus der Vorlage in index.html. Eingehängt und gefüllt wird er in main.ts. */
-export function createPane(chat: Chat, approvals: ReturnType<typeof createApprovals>) {
+export function createPane(chat: Chat, approvals: ReturnType<typeof createApprovals>, save: (chat: Chat) => void = () => {}) {
   const template = document.getElementById("pane-template") as HTMLTemplateElement;
   const root = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
 
@@ -38,7 +40,11 @@ export function createPane(chat: Chat, approvals: ReturnType<typeof createApprov
   ask.className = "ask-toggle";
   ask.textContent = "Ask";
   part(".agents").after(ask);
+  const refreshContext = contextMenu(ask, () => ({
+    chat: pane.chat, mode: leadMode(askChats.has(chatId()), pane.chat.agents.length),
+  }), save);
   function renderAsk(busy: boolean) {
+    refreshContext(busy);
     const enabled = askChats.has(chatId());
     ask.disabled = busy;
     ask.setAttribute("aria-pressed", String(enabled));

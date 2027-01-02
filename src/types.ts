@@ -14,6 +14,7 @@ export type PlanEntry = {
   kind: "plan";
   id: string;
   goal: string;
+  report?: string;
   /** Bilder zum Ziel, die beim Start jeder Agent bekommt. */
   images?: ImageRef[];
   tasks: Task[];
@@ -22,8 +23,10 @@ export type PlanEntry = {
 
 export type ToolCall = { callId: string; name: string; status: string };
 
+export type LeadMode = "ask" | "solo" | "planning";
+
 export type Entry =
-  | { kind: "user"; text: string; images?: ImageRef[] }
+  | { kind: "user"; text: string; images?: ImageRef[]; mode?: LeadMode; sources?: string[]; used?: string[] }
   | { kind: "text"; agent: string; text: string }
   | { kind: "tools"; agent: string; calls: ToolCall[] }
   | { kind: "note"; text: string; error?: boolean }
@@ -39,6 +42,9 @@ export type Chat = {
   entries: Entry[];
   /** Kennung beim SDK, um die Unterhaltung nach einem Neustart fortzusetzen. */
   leadSession: string | null;
+  sessionScope?: string;
+  sessionThrough?: number;
+  contextOptions?: Partial<Record<LeadMode, string[]>>;
   /** Ergebnisse der letzten Teamrunde, die der Koordinator noch nicht kennt. */
   leadContext: string;
 };

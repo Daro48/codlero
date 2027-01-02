@@ -1,0 +1,179 @@
+{
+  "head": "bf7d656edd138cd107b204a79266f595c9628d67",
+  "branch": "codlero/8fd860bd-3640d320-a4",
+  "started": "2027-01-02T09:29:23.661Z",
+  "node": "v24.14.1",
+  "platform": "win32",
+  "rows": [
+    {
+      "id": "QA-005",
+      "scenario": "TypeScript und Vite",
+      "command": "npm run build",
+      "status": "PASS",
+      "stats": [
+        "✓ built in 2.93s"
+      ],
+      "skips": [],
+      "evidence": [],
+      "exit": 0,
+      "signal": null,
+      "at": "2027-01-02T09:29:29.990Z"
+    },
+    {
+      "id": "QA-003",
+      "scenario": "Sidecar separat",
+      "command": "npm test --prefix sidecar",
+      "status": "FAIL",
+      "stats": [
+        "ℹ tests 76",
+        "ℹ pass 74",
+        "ℹ fail 2",
+        "ℹ cancelled 0",
+        "ℹ skipped 0",
+        "ℹ todo 0"
+      ],
+      "skips": [],
+      "evidence": [
+        "✖ Ask startet isoliert und verweigert Arbeitswerkzeuge und Freigaben (5.2918ms)",
+        "✖ Cursor trennt Arbeit, Ask und erneute Arbeit (41.4681ms)",
+        "✖ failing tests:",
+        "✖ Ask startet isoliert und verweigert Arbeitswerkzeuge und Freigaben (5.2918ms)",
+        "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:",
+        "✖ Cursor trennt Arbeit, Ask und erneute Arbeit (41.4681ms)",
+        "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+        "at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {",
+        "generatedMessage: true,",
+        "code: 'ERR_ASSERTION',",
+        "actual: true,",
+        "expected: false,",
+        "operator: 'strictEqual',",
+        "diff: 'simple'",
+        "}"
+      ],
+      "exit": 1,
+      "signal": null,
+      "at": "2027-01-02T09:30:39.766Z"
+    },
+    {
+      "id": "QA-006",
+      "scenario": "Edge/Chromium, echter TS-Worker, simulierte Tauri-IPC",
+      "command": "node tests/production-e2e/browser.mjs",
+      "status": "PASS",
+      "stats": [
+        "OK 1600,1000 ts.worker bestätigt",
+        "OK 800,600 ts.worker bestätigt"
+      ],
+      "skips": [],
+      "evidence": [],
+      "exit": 0,
+      "signal": null,
+      "at": "2027-01-02T09:34:15.569Z"
+    },
+    {
+      "id": "QA-004",
+      "scenario": "Rust separat",
+      "command": "cargo test --manifest-path src-tauri/Cargo.toml",
+      "status": "PASS",
+      "stats": [
+        "test result: ok. 79 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.07s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 40s"
+      ],
+      "skips": [],
+      "evidence": [],
+      "exit": 0,
+      "signal": null,
+      "at": "2027-01-02T09:37:41.457Z"
+    },
+    {
+      "id": "QA-007",
+      "scenario": "Tauri Release ohne Bundle",
+      "command": "npm run tauri -- build --no-bundle",
+      "status": "PASS",
+      "stats": [
+        "✓ built in 3.59s",
+        "Finished `release` profile [optimized] target(s) in 4m 50s"
+      ],
+      "skips": [],
+      "evidence": [],
+      "exit": 0,
+      "signal": null,
+      "at": "2027-01-02T09:42:44.126Z"
+    },
+    {
+      "id": "QA-002",
+      "scenario": "Node separat",
+      "command": "node --test tests/*.test.ts",
+      "status": "PASS",
+      "stats": [
+        "ℹ tests 242",
+        "ℹ pass 239",
+        "ℹ fail 0",
+        "ℹ cancelled 0",
+        "ℹ skipped 3",
+        "ℹ todo 0"
+      ],
+      "skips": [
+        "﹣ Agenten, Streaming und getrennte Freigaben im Browser (0.8081ms) # SKIP",
+        "﹣ Schmale Panels mit IPC-Testdaten bei 200 % (0.216ms) # SKIP",
+        "﹣ compare framework defaults with installed TypeScript and real declarations (0.2126ms) # Install fixture dependencies with npm install --prefix tests/fixtures/frameworks --ignore-scripts --no-package-lock"
+      ],
+      "evidence": [
+        "﹣ Agenten, Streaming und getrennte Freigaben im Browser (0.8081ms) # SKIP",
+        "﹣ Schmale Panels mit IPC-Testdaten bei 200 % (0.216ms) # SKIP",
+        "﹣ compare framework defaults with installed TypeScript and real declarations (0.2126ms) # Install fixture dependencies with npm install --prefix tests/fixtures/frameworks --ignore-scripts --no-package-lock"
+      ],
+      "exit": 0,
+      "signal": null,
+      "at": "2027-01-02T09:42:48.939Z"
+    },
+    {
+      "id": "QA-001",
+      "scenario": "Gesamtlauf",
+      "command": "npm test",
+      "status": "FAIL",
+      "stats": [
+        "ℹ tests 242",
+        "ℹ pass 239",
+        "ℹ fail 0",
+        "ℹ cancelled 0",
+        "ℹ skipped 3",
+        "ℹ todo 0",
+        "ℹ tests 76",
+        "ℹ pass 74",
+        "ℹ fail 2",
+        "ℹ cancelled 0",
+        "ℹ skipped 0",
+        "ℹ todo 0"
+      ],
+      "skips": [
+        "﹣ Agenten, Streaming und getrennte Freigaben im Browser (0.8563ms) # SKIP",
+        "﹣ Schmale Panels mit IPC-Testdaten bei 200 % (0.7214ms) # SKIP",
+        "﹣ compare framework defaults with installed TypeScript and real declarations (0.2353ms) # Install fixture dependencies with npm install --prefix tests/fixtures/frameworks --ignore-scripts --no-package-lock"
+      ],
+      "evidence": [
+        "✔ nested jsconfig reports JS, config and syntax errors (588.1669ms)",
+        "✖ Ask startet isoliert und verweigert Arbeitswerkzeuge und Freigaben (4.4546ms)",
+        "✖ Cursor trennt Arbeit, Ask und erneute Arbeit (13.5323ms)",
+        "✖ failing tests:",
+        "✖ Ask startet isoliert und verweigert Arbeitswerkzeuge und Freigaben (4.4546ms)",
+        "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:",
+        "✖ Cursor trennt Arbeit, Ask und erneute Arbeit (13.5323ms)",
+        "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+        "at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {",
+        "generatedMessage: true,",
+        "code: 'ERR_ASSERTION',",
+        "actual: true,",
+        "expected: false,",
+        "operator: 'strictEqual',",
+        "diff: 'simple'",
+        "}"
+      ],
+      "exit": 1,
+      "signal": null,
+      "at": "2027-01-02T09:43:54.601Z"
+    }
+  ],
+  "finished": "2027-01-02T09:43:54.665Z"
+}

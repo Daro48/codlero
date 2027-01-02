@@ -33,7 +33,44 @@ enum Input {
     Resize(PtySize),
 }
 
+// ConPTY alone cannot stop descendants that closed their console handles.
+#[cfg(windows)]
+mod process_tree {
+    use std::ffi::c_void;
+    type Handle = isize;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> Handle;
+        fn AssignProcessToJobObject(job: Handle, process: *mut c_void) -> i32;
+        fn TerminateJobObject(job: Handle, code: u32) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+    pub struct Job(Handle);
+    impl Job {
+        pub fn attach(process: *mut c_void) -> Option<Self> {
+            // The child owns process. Only the job handle is transferred to Job.
+            unsafe {
+                let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if handle == 0 { return None; }
+                let job = Self(handle);
+                (AssignProcessToJobObject(handle, process) != 0).then_some(job)
+            }
+        }
+    }
+    impl Drop for Job {
+        fn drop(&mut self) {
+            unsafe {
+                TerminateJobObject(self.0, 1);
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
 struct Session {
+    token: Arc<()>,
+    #[cfg(windows)]
+    _job: Option<process_tree::Job>,
     input: Sender<Input>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
@@ -57,13 +94,21 @@ impl Terminals {
         let pair = native_pty_system().openpty(size).map_err(failed)?;
         let mut reader = pair.master.try_clone_reader().map_err(failed)?;
         let mut writer = pair.master.take_writer().map_err(failed)?;
+        let mut registry = self.sessions();
+        if registry.contains_key(&id) { return Err("Terminal bereits geöffnet.".into()); }
         let mut child = pair.slave.spawn_command(command).map_err(failed)?;
         // Sonst bleibt das Pseudoterminal offen, und das Lesen endet nie.
         drop(pair.slave);
 
         let (input, inputs) = channel();
         let killer = child.clone_killer();
-        self.sessions().insert(id.clone(), Session { input, killer });
+        let token = Arc::new(());
+        registry.insert(id.clone(), Session {
+            input, killer, token: token.clone(),
+            #[cfg(windows)]
+            _job: child.as_raw_handle().and_then(process_tree::Job::attach),
+        });
+        drop(registry);
 
         // Schreiben und Größe ändern können blockieren, deshalb gehört das PTY einem eigenen Thread.
         let master = pair.master;
@@ -84,7 +129,10 @@ impl Terminals {
         let terminals = self.clone();
         let waiter = thread::spawn(move || {
             let code = child.wait().ok().map(|status| status.exit_code());
-            terminals.sessions().remove(&id);
+            let mut registry = terminals.sessions();
+            if registry.get(&id).is_some_and(|s| Arc::ptr_eq(&s.token, &token)) {
+                registry.remove(&id);
+            }
             code
         });
 
@@ -140,21 +188,89 @@ fn failed(err: impl Display) -> String {
     format!("Das Terminal startet nicht: {err}")
 }
 
-fn shell(dir: &Path) -> CommandBuilder {
-    let mut command = if cfg!(windows) {
-        let mut command = CommandBuilder::new("powershell.exe");
-        command.arg("-NoLogo");
-        // Aus PowerShell 7 geerbt, verweist der Pfad auf Module, die hier nicht passen.
-        command.env_remove("PSModulePath");
-        command
-    } else {
-        let shell = std::env::var_os("SHELL").filter(|shell| !shell.is_empty());
-        CommandBuilder::new(shell.unwrap_or_else(|| "/bin/sh".into()))
+fn shells() -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut add = |path: std::path::PathBuf| {
+        if !path.is_absolute() || !path.is_file() || found.contains(&path) { return; }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if !path.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0) { return; }
+        }
+        found.push(path);
     };
+    #[cfg(unix)]
+    if let Some(path) = std::env::var_os("SHELL") { add(path.into()); }
+    let mut dirs: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .filter(|p| p.is_absolute()).collect();
+    #[cfg(windows)]
+    {
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            let system = Path::new(&root).join("System32");
+            dirs.insert(0, system.join(r"WindowsPowerShell\v1.0"));
+            dirs.insert(0, system);
+        }
+        if let Some(root) = std::env::var_os("ProgramFiles") {
+            dirs.push(Path::new(&root).join(r"PowerShell\7"));
+            dirs.insert(0, Path::new(&root).join(r"Git\bin"));
+        }
+    }
+    #[cfg(unix)]
+    dirs.push("/bin".into());
+    for name in ["powershell", "pwsh", "cmd", "bash", "zsh", "fish", "sh", "nu", "dash", "ksh", "wsl"] {
+        for dir in &dirs {
+            let exe = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            if exe.is_file() {
+                add(exe);
+                break;
+            }
+        }
+    }
+    found
+}
+
+// ReadLine returns only accepted shell commands. Child stdin never passes this hook.
+const INTEGRATION: &str = r#"
+if (Get-Command PSConsoleHostReadLine -ErrorAction SilentlyContinue) {
+    $global:CodleroRead = $function:PSConsoleHostReadLine
+    $global:CodleroPrompt = $function:prompt
+    function global:PSConsoleHostReadLine {
+        $line = & $global:CodleroRead
+        if ($line -and $line.Length -lt 8192) {
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($line))
+            [Console]::Write("$([char]27)]633;@TOKEN@;C;$encoded$([char]7)")
+        }
+        return $line
+    }
+    function global:prompt {
+        $location = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pwd.Path))
+        [Console]::Write("$([char]27)]633;@TOKEN@;D;$location$([char]7)")
+        & $global:CodleroPrompt
+    }
+}
+"#;
+
+fn selected_shell(dir: &Path, choice: Option<&str>, token: &str) -> Result<CommandBuilder, String> {
+    let path = shells().into_iter().find(|p| choice.is_none_or(|name| p.to_string_lossy() == name))
+        .ok_or("Die gewünschte Shell ist nicht verfügbar.")?;
+    let mut command = CommandBuilder::new(&path);
+    let name = path.file_stem().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    if matches!(name.as_str(), "powershell" | "pwsh") {
+        command.arg("-NoLogo");
+        if name == "powershell" { command.env_remove("PSModulePath"); }
+        if token.len() == 36 && token.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            command.args(["-NoExit", "-Command", &INTEGRATION.replace("@TOKEN@", token)]);
+        }
+    }
     command.cwd(dir);
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
-    command
+    Ok(command)
+}
+
+#[cfg(test)]
+fn shell(dir: &Path) -> CommandBuilder {
+    selected_shell(dir, None, "12345678-1234-1234-1234-123456789012").unwrap()
 }
 
 fn size(cols: u16, rows: u16) -> PtySize {
@@ -239,11 +355,12 @@ pub async fn terminal_open(
     rows: u16,
     output: Channel<InvokeResponseBody>,
     run: Option<RunFile>,
+    shell: Option<String>,
 ) -> Result<(), String> {
     let dir = crate::project_dir(&app, &project_path)?;
     let command = match run {
         Some(file) => run_command(&dir, file)?,
-        None => shell(&dir),
+        None => selected_shell(&dir, shell.as_deref(), &id)?,
     };
     terminals.open(format!("{}:{id}", window.label()), command, size(cols, rows), move |message| {
         // Nach einem Neuladen hört niemand mehr zu, die Shell wird dann ohnehin beendet.
@@ -270,8 +387,9 @@ pub fn terminal_close(window: tauri::WebviewWindow, terminals: State<'_, Termina
 }
 
 #[tauri::command]
-pub fn terminal_close_all(window: tauri::WebviewWindow, terminals: State<'_, Terminals>) {
+pub fn terminal_close_all(window: tauri::WebviewWindow, terminals: State<'_, Terminals>, list_shells: Option<bool>) -> Option<Vec<std::path::PathBuf>> {
     terminals.close_window(window.label());
+    list_shells.unwrap_or(false).then(shells)
 }
 
 #[cfg(test)]
@@ -361,6 +479,16 @@ mod tests {
     }
 
     #[test]
+    fn shell_selection_is_restricted_to_available_shells() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!shells().is_empty());
+        assert!(selected_shell(dir.path(), Some("unknown"), "").is_err());
+        for path in shells() {
+            assert!(selected_shell(dir.path(), path.to_str(), "").is_ok());
+        }
+    }
+
+    #[test]
     fn interpreter_selection() {
         assert_eq!(candidates(true, true), ["python", "py", "python3"]);
         assert_eq!(candidates(true, false), ["python3", "python"]);
@@ -439,6 +567,54 @@ mod tests {
         assert_eq!(screen.wait_for_exit(), Some(3));
         assert!(dir.join("da.txt").is_file());
         assert!(screen.terminals.send("t", Input::Data(vec![])).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn parallel_cmd_and_git_bash_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let launch = |name: &str| {
+            let path = shells().into_iter().find(|p| p.ends_with(name))?;
+            Some(Screen::launch(selected_shell(dir.path(), path.to_str(), "").unwrap()))
+        };
+        let mut cmd = launch("cmd.exe").unwrap();
+        let bash = launch(r"Git\bin\bash.exe");
+        cmd.terminals.send("t", Input::Resize(size(95, 25))).unwrap();
+        cmd.write("set /a 1234+5678\r");
+        cmd.write("exit 17\r");
+        if let Some(mut bash) = bash {
+            bash.write(r"printf '\033[32m\303\244\033[0m\n'");
+            bash.write("\rexit 23\r");
+            assert_eq!(bash.wait_for_exit(), Some(23));
+            assert!(bash.text().contains('ä'), "{:?}", bash.text());
+            assert!(bash.text().contains("\x1b[32m"), "{:?}", bash.text());
+        }
+        assert_eq!(cmd.wait_for_exit(), Some(17));
+        assert!(cmd.text().contains("6912"), "{:?}", cmd.text());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_command_marker_reaches_pty() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = "12345678-1234-1234-1234-123456789012";
+        let mut tested = false;
+        for path in shells().into_iter().filter(|p| p.ends_with("powershell.exe") || p.ends_with("pwsh.exe")) {
+            tested = true;
+            let mut screen = Screen::launch(selected_shell(dir.path(), path.to_str(), token).unwrap());
+            screen.write("cmd /c exit 37\r");
+            screen.write("\"native=$LASTEXITCODE\"\r");
+            screen.write("echo marker-test\r");
+            screen.write("exit 19\r");
+            assert_eq!(screen.wait_for_exit(), Some(19), "{path:?}");
+            let output = screen.text();
+            let prefix = format!("\x1b]633;{token};");
+            assert!(output.contains("native=37"), "{path:?}: {output:?}");
+            assert_eq!(output.matches(&format!("{prefix}C;")).count(), 4, "{path:?}: {output:?}");
+            assert!(output.contains(&format!("{prefix}C;ZWNobyBtYXJrZXItdGVzdA==")), "{path:?}: {output:?}");
+            assert!(output.matches(&format!("{prefix}D;")).count() >= 3, "{path:?}: {output:?}");
+        }
+        assert!(tested);
     }
 
     #[cfg(windows)]

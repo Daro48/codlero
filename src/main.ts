@@ -39,7 +39,12 @@ import { createApprovals } from "./approvals.ts";
 import { createChatList } from "./chat-list.ts";
 import { integrateIde } from "./ide-integration.ts";
 import { createGitPanel } from "./git-panel.ts";
-import { askEditor, askImages } from "./ask-context.ts";
+import { askEditor } from "./ask-context.ts";
+import { collectContext, sourcesFor, safeFile } from "./chat-context.ts";
+import { diagnostics } from "./language-core.ts";
+import { requestEditorAI, requestProjectContext } from "./ai-bridge.ts";
+import { installEditorAI } from "./editor-ai.ts";
+import { terminalContext } from "./context-sources.ts";
 import { blockStrayDrops, forgetImages, imageGallery, putBackImages, saveImages } from "./images.ts";
 import { takeProjectToOpen } from "./open-project.ts";
 import { type Pane, createPane } from "./pane.ts";
@@ -60,6 +65,9 @@ type Run = {
   /** Namen der Agenten, auf deren Ende noch gewartet wird. */
   waiting: Set<string>;
   cancelled: boolean;
+  controller?: AbortController;
+  sessionId?: string;
+  scope?: string;
   goal: string;
   /** Bilder, die zu einem Plan aus diesem Auftrag gehören. */
   images: ImageRef[];
@@ -158,7 +166,10 @@ async function saveNow(chat: Chat) {
   clearTimeout(saveTimers.get(chat.id));
   saveTimers.delete(chat.id);
   try {
-    await invoke("save_chat", { chat });
+    // Einmalige Freigaben dürfen nach einem Neustart nicht mehr gelten.
+    const contextOptions = Object.fromEntries(Object.entries(chat.contextOptions ?? {})
+      .map(([mode, keys]) => [mode, keys.filter(key => key !== "terminal")]));
+    await invoke("save_chat", { chat: { ...chat, contextOptions } });
   } catch (err) {
     console.error(err);
     saveError.textContent = String(err);
@@ -306,6 +317,8 @@ const gitPanel = createGitPanel(gitRoot, {
   projectBusy: () => runs.has(active.chat.id) || projectIsBusy(active.chat),
 });
 const terminalPanel = createTerminalPanel(terminalRoot, { projectPath: () => active.chat.projectPath });
+const askTerminal = terminalContext?.createTerminalBridge(window, () => active,
+  id => !runs.has(id), id => askChats.add(id), id => askChats.has(id));
 const ide = integrateIde({ projectPath: () => active.chat.projectPath }, () => {
   if (!gitRoot.hidden) gitPanel.toggle();
 }, () => terminalPanel.toggle());
@@ -359,6 +372,13 @@ function renderPaneHeads() {
 function renderActive() {
   const { chat } = active;
   const busy = runs.has(chat.id);
+  askTerminal?.refresh();
+  if (editorChat !== chat || editorRoot !== chat.projectPath) {
+    editorRequests.abort();
+    editorRequests = new AbortController();
+    editorChat = chat;
+    editorRoot = chat.projectPath;
+  }
   terminalPanel.refresh();
   ide.refresh();
   projectButton.disabled = busy;
@@ -442,7 +462,7 @@ function putBackText(chat: Chat, text: string) {
 
 /** Baut einen Bereich mit seiner Bedienung. Er ist danach noch nicht zu sehen. */
 function buildPane(chat: Chat): Pane {
-  const pane = createPane(chat, approvals);
+  const pane = createPane(chat, approvals, scheduleSave);
   chats.set(chat.id, chat);
   // Wer einen Bereich schließt, arbeitet nicht darin weiter.
   const enter = ({ target }: Event) => {
@@ -663,6 +683,34 @@ const modelFor = (chat: Chat, agentId: string): Model => {
   return models.find(({ id }) => id === chosen.id) ?? chosen;
 };
 
+let editorChat = active.chat;
+let editorRoot = editorChat.projectPath;
+let editorRequests = new AbortController();
+const disposeEditorAI = installEditorAI({
+  getRoot: () => active.chat.projectPath || null,
+  request(input, signal) {
+    const { chat } = active;
+    const root = chat.projectPath;
+    const { id, params } = modelFor(chat, chat.agents[0].id);
+    return requestEditorAI(root, { id, params }, input, AbortSignal.any([signal, editorRequests.signal]));
+  },
+});
+window.addEventListener("pagehide", disposeEditorAI, { once: true });
+
+function projectProblems(root: string) {
+  if (diagnostics.project !== root) return "";
+  const rows: string[] = [];
+  for (const [path, items] of diagnostics.files) {
+    if (!safeFile(path)) continue;
+    for (const item of items) {
+      if ("source" in item && item.source === "terminal") continue;
+      rows.push(JSON.stringify({ path, line: item.line, severity: item.severity, message: item.message }));
+      if (rows.length >= 50) return rows.join("\n") + "\n[begrenzt]";
+    }
+  }
+  return rows.join("\n");
+}
+
 /** Ob es etwas zu senden gibt. Solange ein Bild groß zu sehen ist, gehört die Tastatur ihm. */
 function canSend({ chat, message, images }: Pane): boolean {
   if (runs.has(chat.id) || document.querySelector("dialog[open]")) return false;
@@ -673,6 +721,11 @@ async function sendMessage(pane: Pane) {
   const { chat, message } = pane;
   if (!canSend(pane) || !pane.images.ready()) return;
   const ask = askChats.has(chat.id);
+  if (!ask && askTerminal?.hasDraft(pane)) {
+    askChats.add(chat.id);
+    pane.renderAsk(false);
+    return;
+  }
   if (!chat.projectPath) {
     if (!(await chooseProject(pane))) return;
     // Während der Ordnerwahl kann sich der Bereich, der Chat oder die Nachricht geändert haben.
@@ -688,43 +741,61 @@ async function sendMessage(pane: Pane) {
   const mode = leadMode(ask, chat.agents.length);
   const key = `${chat.id}:lead`;
   const goal = requestText(text);
-  const run = beginRun(chat, { mode, goal, images });
+  const controller = new AbortController();
+  const run = beginRun(chat, { mode, goal, images, controller });
+  const root = chat.projectPath;
+  const { id, params } = modelFor(chat, chat.agents[0].id);
   try {
-    // Erst speichern, dann eintragen: Der Verlauf lädt die Bilder von dort.
+    const selected = sourcesFor(chat, mode);
+    const once = selected.includes("terminal");
+    if (once) {
+      (chat.contextOptions ??= {})[mode] = selected.filter(key => key !== "terminal");
+      scheduleSave(chat);
+    }
+    const blocked = askTerminal?.blocksFallback(pane);
+    const snapshot = ask && askTerminal ? askTerminal.consume(pane, text) : "";
+    const referenced = /(?:lies|lese|prüfe|siehe|schau|read|check).{0,35}\bterminal\b|\b(?:fehler|error|ausgabe|output) (?:im|in the|vom) terminal\b/i.test(text);
+    const terminal = terminalContext && (snapshot || (!blocked && (once || referenced))) ? () => snapshot || readTerminal(root, 100) : undefined;
+    const context = await collectContext(chat, mode, JSON.stringify([id, params]), text, images, {
+      editor: (path, query, open, paths) => askEditor(path, query, undefined, undefined, open, paths),
+      problems: projectProblems,
+      project: requestProjectContext,
+      terminal,
+    }, controller.signal);
     await saveImages(chat.id, newImages);
+    controller.signal.throwIfAborted();
+    if (chat.projectPath !== root) throw new DOMException("Projekt gewechselt", "AbortError");
+    run.scope = context.scope;
+    run.sessionId = context.resumeId ?? undefined;
+    run.images = context.images;
     for (const entry of chat.entries) {
       if (replacesPlan(mode, entry)) {
         entry.status = "discarded";
-        // Wer einen Plan im Chat ändern lässt, meint die Bilder von vorher weiter mit.
-        run.images = [...(entry.images ?? []), ...run.images];
         update(chat, entry);
       }
     }
-    // Einen Entwurf kann man schon in der Liste umbenannt haben, dann bleibt es bei dem Titel.
-    const untitled = chat.title === defaultTitle;
-    if (untitled && !chat.entries.some(({ kind }) => kind === "user")) chat.title = titleFrom(text);
-    const attachments = ask ? askImages(chat.entries, images) : images;
-    const question = ask ? askPrompt(text, chat.entries, chat.leadContext,
-      await askEditor(chat.projectPath, text), attachments.map(image => image.id)) : undefined;
-    add(chat, { kind: "user", text, images });
+    if (chat.title === defaultTitle && !chat.entries.some(({ kind }) => kind === "user")) chat.title = titleFrom(text);
+    const attachments = context.images;
+    const question = ask ? askPrompt(text, [], "", "", attachments.map(image => image.id), context.data) : undefined;
+    chat.leadSession = null;
+    chat.sessionScope = undefined;
+    chat.sessionThrough = undefined;
+    add(chat, { kind: "user", text, images, mode, sources: context.sources, used: context.used });
     if (!ask && parallel) note(chat, PARALLEL_NOTE);
     const view = paneOf(chat.id)?.view;
     if (view) view.scrollTop = view.scrollHeight;
     touch(chat);
 
     run.waiting.add(key);
-    const { id, params } = modelFor(chat, chat.agents[0].id);
     const prompt = question ?? (mode === "planning"
-      ? planningPrompt(goal, chat.agents, images.length > 0)
+      ? planningPrompt(goal, chat.agents, attachments.length > 0)
       : soloPrompt(goal, parallel, id !== codex.id));
-    const switched = chat.leadSession && chat.leadSession.startsWith("codex:") !== (id === codex.id);
-    if (!ask && switched) note(chat, "Anbieter gewechselt. Die neue Sitzung beginnt ohne den bisherigen Chatverlauf.");
     await dispatch(chat, run, key, {
-      text: !ask && chat.leadContext ? `${chat.leadContext}\n\n---\n\n${prompt}` : prompt,
+      text: ask ? prompt : context.data + prompt,
       images: attachments,
       // Die Tauri-Brücke reicht das Modell als JSON unverändert weiter.
       model: ask ? { id, params, ask: true } : { id, params },
-      resumeId: ask || switched ? null : chat.leadSession,
+      resumeId: context.resumeId,
       readOnly: mode !== "solo",
       task: goal,
     });
@@ -741,6 +812,7 @@ async function cancelRun(pane: Pane) {
   const run = runs.get(chat.id);
   if (!run) return;
   run.cancelled = true;
+  run.controller?.abort();
   renderControls(pane);
   for (const agent of run.waiting) {
     await invoke("cancel_agent", { agent }).catch((err) => note(chat, String(err), true));
@@ -832,7 +904,7 @@ async function finishTeam(chat: Chat, run: Run, plan: PlanEntry) {
     for (const outcome of outcomes) {
       note(chat, describeOutcome(outcome), outcome.status === "conflict" || outcome.status === "failed");
     }
-    chat.leadContext = roundReport(plan, outcomes, run.answers);
+    plan.report = chat.leadContext = roundReport(plan, outcomes, run.answers);
   } catch (err) {
     plan.status = "interrupted";
     note(chat, String(err), true);
@@ -856,7 +928,15 @@ function settle(chat: Chat, run: Run, key: string, agent: string, ok: boolean) {
     if (run.waiting.size === 0) void finishTeam(chat, run, run.plan);
     return;
   }
-  if (ok) leadFinished(chat, run);
+  if (ok && !run.cancelled) {
+    leadFinished(chat, run);
+    if (run.mode !== "ask" && run.sessionId && run.scope) {
+      chat.leadSession = run.sessionId;
+      chat.sessionScope = run.scope;
+      chat.sessionThrough = chat.entries.length;
+      chat.leadContext = "";
+    }
+  }
   endRun(chat);
 }
 
@@ -867,7 +947,9 @@ function answerAgent(agent: string, requestId: string, answer: Record<string, un
 /** Liest das Terminal für einen Agenten. Er bekommt immer eine Antwort, sonst würde er ewig warten. */
 function readTerminal(projectPath: string, lines: number): string | null {
   try {
-    return terminalPanel.read(projectPath, lines);
+    if (!projectPath || projectPath !== active.chat.projectPath) return null;
+    const raw = terminalPanel.read(projectPath, lines);
+    return raw ? terminalContext?.cleanTerminal(raw) || null : null;
   } catch (err) {
     console.error(err);
     return null;
@@ -907,7 +989,8 @@ function handleEvent(event: AgentEvent) {
   if (event.type === "approval" || event.type === "terminal") {
     const working = chat && run?.waiting.has(event.agent) && run.mode !== "ask" && !run.cancelled;
     if (event.type === "terminal") {
-      const text = working ? readTerminal(chat.projectPath, event.lines) : null;
+      // Terminaldaten werden nur einmalig vor dem Versand ausgewählt.
+      const text = null;
       answerAgent(event.agent, event.requestId, { text });
     } else if (working) {
       approvals.add(event.agent, event.requestId, event.request);
@@ -924,10 +1007,7 @@ function handleEvent(event: AgentEvent) {
     case "started":
       break;
     case "session":
-      if (run.mode === "ask") break;
-      chat.leadSession = event.sessionId;
-      chat.leadContext = "";
-      scheduleSave(chat);
+      if (!worker && run.mode !== "ask" && run.waiting.has(event.agent)) run.sessionId = event.sessionId;
       break;
     case "text": {
       const answerKey = worker ?? "lead";

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Script } from "node:vm";
 import { projectTools } from "./ask-reader.mjs";
 
 async function setup(t) {
@@ -45,6 +46,20 @@ test("Große UTF-8-Datei, lange Zeile und Abschnittsgrenzen bleiben vollständig
   const hits = await all("search", { query: "^öl$", ignoreCase: true, regex: true });
   assert.equal(hits.find(hit => hit.preview)?.line, 2);
   assert.equal(await readFile(join(root, path), "utf8"), content);
+});
+
+test("Verankerte Literale umgehen die VM, Backtracking bleibt begrenzt", async t => {
+  const { root, all } = await setup(t);
+  const run = t.mock.method(Script.prototype, "runInContext");
+  const path = "text";
+  await writeFile(join(root, path), "a".repeat(65535) + "🙂Öl\r\n🙂Öl\n");
+  const hits = await all("search", { query: "^🙂öl$", regex: true, ignoreCase: true });
+  assert.deepEqual(hits.filter(hit => hit.preview).map(hit => hit.line), [2]);
+  assert.equal(run.mock.callCount(), 0);
+
+  await writeFile(join(root, path), "a".repeat(100) + "!");
+  await assert.rejects(all("search", { query: "^(a+)+$", regex: true }), /ERR_SCRIPT_EXECUTION_TIMEOUT/);
+  assert.equal(run.mock.calls[0].arguments[1].timeout, 100);
 });
 
 test("Zeilenanfang mit Emoji an einer Blockgrenze", async t => {

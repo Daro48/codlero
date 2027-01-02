@@ -1,5 +1,6 @@
 // @ts-check
 import { askInstructions, projectTools } from "./ask-reader.mjs";
+import { createRequests, restrictedModel } from "./ai-requests.mjs";
 import { randomUUID } from "node:crypto";
 import { loginChatGPT, logoutChatGPT, runCodex } from "./codex.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -305,6 +306,7 @@ function createEditTools(cwd, approve, { claim, changed, over, queues }) {
 export function createHost({ sdk, emit, runCodex: runOpenAI = runCodex }) {
   /** @type {Map<string, Session>} */
   const sessions = new Map();
+  const requests = createRequests({ sdk, emit, runCodex: runOpenAI });
   /** @type {Map<string, Turn>} */
   const active = new Map();
   /**
@@ -457,9 +459,11 @@ export function createHost({ sdk, emit, runCodex: runOpenAI = runCodex }) {
     const { agent: key, cwd, apiKey, model, resumeId, readOnly } = command;
     const config = JSON.stringify([apiKey, model, Boolean(readOnly), Boolean(command.ask)]);
     const existing = sessions.get(key);
-    if (existing && existing.cwd === cwd && existing.config === config) return existing;
+    const reusable = !command.once && !command.ask && existing && existing.cwd === cwd &&
+      (resumeId === undefined || resumeId === existing.agent.agentId);
+    if (reusable && existing.config === config) return existing;
 
-    const previousId = command.ask ? null : existing?.cwd === cwd ? existing.agent.agentId : resumeId;
+    const previousId = command.ask || command.once ? null : reusable ? existing.agent.agentId : resumeId;
     await closeSession(key);
 
     const options = {
@@ -568,7 +572,13 @@ export function createHost({ sdk, emit, runCodex: runOpenAI = runCodex }) {
     const turn = { run: undefined, cancelled: false, over: new AbortController() };
     // Ask läuft einmalig und übernimmt weder Sitzungsrechte noch Teamwerkzeuge.
     if (command.model.ask === true || command.ask) {
-      const { ask: _, ...model } = command.model;
+      let model;
+      try {
+        model = restrictedModel(command.model);
+      } catch {
+        emit({ type: "error", agent: key, message: "Ungültige Modellauswahl" });
+        return;
+      }
       command = { ...command, model, ask: true, readOnly: true, once: true, resumeId: null };
     }
     active.set(key, turn);
@@ -605,6 +615,7 @@ export function createHost({ sdk, emit, runCodex: runOpenAI = runCodex }) {
    * @param {string} prefix
    */
   async function close(prefix) {
+    requests.close(prefix);
     /** @param {Map<string, unknown>} map */
     const matching = (map) => [...map.keys()].filter((key) => key.startsWith(prefix));
     await Promise.allSettled(matching(active).map(cancel));
@@ -620,7 +631,10 @@ export function createHost({ sdk, emit, runCodex: runOpenAI = runCodex }) {
         return logoutChatGPT(emit);
       case "send":
         return send(command);
+      case "aiRequest":
+        return requests.start(command);
       case "cancel":
+        requests.cancel(command.agent);
         return cancel(command.agent);
       case "answer":
         return answer(command);

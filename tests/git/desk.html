@@ -1,0 +1,98 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Git integration</title>
+<body>
+<script type="module">
+import { createGitPanel } from "/src/git-panel.ts";
+const check = (v, msg) => { if (!v) throw Error(msg); };
+const root = { id:"r", name:"demo", path:"C:/demo" };
+const emit = (name, detail) => window.dispatchEvent(new CustomEvent("codlero:" + name, {detail}));
+const on = (name, fn) => window.addEventListener("codlero:" + name, e => fn(e.detail));
+let dirty, opened, changed, last;
+on("workspace-request", () => emit("workspace-changed", {version:1, roots:[root], activeRootId:"r"}));
+on("dirty-query", d => {
+  if (d.rootId === "r" && d.paths.join() === "dir/f" && dirty) d.respond(dirty);
+});
+on("open-location", d => opened = d);
+on("files-changed", d => changed = d);
+const changes = [{kind:"modified",path:"dir/f"}];
+const diff = "-old\n+new";
+const replies = {
+  status:{head:["main"], rows:[{code:"MM",path:"a"}, {code:"UU",path:"dir/f"}]},
+  index:{diff}, work:{diff}, branches:"next\n", history:"abc\0Pat\0today\0subject\0",
+  blame:"author Pat\n\tcontent", resolve:{changes, sides:["base","ours","theirs"], work:"conflict"},
+  switch:{changes,target:"abc"}, commit:{diff}, stage:{diff}, unstage:{diff}, create:{}
+};
+window.__TAURI_INTERNALS__ = {async invoke(command, {projectPath,request}) {
+  if (command === "git_overview") return {isRepo:true,branch:"main",changes:[{kind:"M",path:"a"}],remote:"https://example.invalid/demo.git",ahead:1,log:[{hash:"abc",date:"2026-01-01",subject:"demo"}]};
+  if (command === "git_push") { last = {op:"push", projectPath}; return; }
+  check(command === "git_control" && projectPath === root.path && request.op in replies, command);
+  if (request.confirmed) {
+    check(request.confirmed === request.op + "-token","token");
+    last = request;
+    return null;
+  }
+  const r = replies[request.op];
+  return typeof r === "string" ? r : {...r,token:request.op+"-token"};
+}};
+const panel = document.createElement("aside");
+document.body.append(panel);
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+const click = async (label, i=0) => {
+  const b = [...document.querySelectorAll("button")].filter(b=>b.textContent===label)[i];
+  check(b, label);
+  b.click();
+  await tick();
+};
+const confirm = () => click(document.querySelector("dialog .primary").textContent);
+try {
+  await createGitPanel(panel, {projectPath:()=>root.path,projectBusy:()=>false}).refresh();
+  await click("Push (1)");
+  check(last?.op === "push" && last.projectPath === root.path,"push");
+  await click("Status · Diff · Branches · Verlauf");
+  await tick();
+  for (const [i,op] of ["Unstage","Stage"].entries()) {
+    await click("Diff",i);
+    await click("Nebeneinander");
+    check(document.querySelector(".split .plus").textContent === "+new","diff");
+    await click("Inline");
+    await click("Status");
+    await click(op);
+    await confirm();
+    check(last.op === op.toLowerCase(),op);
+  }
+  await click("Verlauf");
+  check(document.body.innerText.includes("subject"),"history");
+  await click("Branches");
+  document.querySelector("dialog input").value = "new";
+  await click("Erstellen");
+  await confirm();
+  check(last.name === "new","create");
+  for (const op of ["switch","resolve"]) {
+    last = changed = dirty = undefined;
+    if (op === "switch") { await click("Branches"); await click("Wechseln"); }
+    else { await click("Konflikt lösen"); await click("Ours übernehmen"); }
+    await confirm();
+    check(!last,"unknown editor");
+    dirty = ["dir/f"];
+    await confirm();
+    check(!last,"dirty editor");
+    dirty = [];
+    await confirm();
+    check(last?.op === op && changed?.rootId === "r" && changed.changes[0].path === "dir/f",op);
+    if (op === "resolve") check(last.text === "ours","resolution");
+  }
+  await click("Blame",1);
+  document.querySelector("article button").click();
+  await tick();
+  check(opened?.path === "a" && opened.line === 1 && opened.rootId === "r","location");
+  last = undefined;
+  panel.querySelector("textarea").value = "message";
+  await click("Index prüfen …");
+  await tick();
+  check(!last && document.querySelector(".plus").textContent === "+new","index preview");
+  await confirm();
+  check(last.op === "commit" && last.text === "message" && !("all" in last),"commit");
+  document.title = "PASS";
+} catch (error) { document.title = "FAIL " + error; }
+</script>

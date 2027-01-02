@@ -28,6 +28,8 @@ pub struct SearchRequest {
     whole_word: bool,
     include: Vec<String>,
     exclude: Vec<String>,
+    #[serde(default)]
+    paths_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -95,7 +97,7 @@ struct Session {
     results: Mutex<HashMap<String, (String, HashSet<String>)>>,
 }
 
-static ACTIVE: Mutex<Option<Arc<Session>>> = Mutex::new(None);
+static ACTIVE: Mutex<Vec<Arc<Session>>> = Mutex::new(Vec::new());
 
 impl Session {
     fn is(&self, project: &str, id: &str) -> bool {
@@ -136,6 +138,11 @@ impl Session {
         skipped: usize,
         message: Option<String>,
     ) -> Result<(), String> {
+        let (kind, files) = if self.stopped() {
+            ("cancelled", Vec::new())
+        } else {
+            (kind, files)
+        };
         channel
             .send(Event {
                 project_path: self.request.project_path.clone(),
@@ -303,6 +310,7 @@ fn walk(root: &Path, exclude: Gitignore) -> ignore::Walk {
 
 fn scan(s: &Session, dir: &Path, channel: &Channel<Event>) -> Result<(), String> {
     let root = dir.canonicalize().map_err(|e| e.to_string())?;
+    let limit = if s.request.paths_only { 100_000 } else { LIMIT };
     let re = s.pattern()?;
     let include = filter(&root, &s.request.include)?;
     let walk = walk(&root, filter(&root, &s.request.exclude)?);
@@ -335,6 +343,32 @@ fn scan(s: &Session, dir: &Path, channel: &Channel<Event>) -> Result<(), String>
         } else {
             rel.to_owned()
         };
+        if s.request.paths_only {
+            if crate::files::validate(&path).is_err() {
+                skipped += 1;
+                continue;
+            }
+            batch.push(Group {
+                path,
+                version: String::new(),
+                matches: vec![],
+            });
+            count += 1;
+            if count == limit {
+                break;
+            }
+            if batch.len() >= 512 || last.elapsed().as_millis() >= 60 {
+                s.send(
+                    channel,
+                    "results",
+                    std::mem::take(&mut batch),
+                    skipped,
+                    None,
+                )?;
+                last = Instant::now();
+            }
+            continue;
+        }
         let Ok((text, version, _)) = read(&root, &path) else {
             skipped += 1;
             continue;
@@ -356,7 +390,7 @@ fn scan(s: &Session, dir: &Path, channel: &Channel<Event>) -> Result<(), String>
             version,
             matches,
         });
-        if count == LIMIT {
+        if count == limit {
             break;
         }
         if batch.len() >= 32 || last.elapsed().as_millis() >= 60 {
@@ -372,7 +406,7 @@ fn scan(s: &Session, dir: &Path, channel: &Channel<Event>) -> Result<(), String>
     }
     let kind = if s.stopped() {
         "cancelled"
-    } else if count == LIMIT {
+    } else if count == limit {
         "limited"
     } else {
         "done"
@@ -392,10 +426,34 @@ pub async fn project_search_start(
         cancelled: AtomicBool::new(false),
         results: Mutex::default(),
     });
-    if let Some(old) = ACTIVE.lock().unwrap().replace(s.clone()) {
-        old.cancelled.store(true, Ordering::Release);
+    {
+        let mut active = ACTIVE.lock().unwrap();
+        if s.request.query.len() > 4096
+            || s.request.request_id.len() > 128
+            || s.request
+                .include
+                .iter()
+                .chain(&s.request.exclude)
+                .map(String::len)
+                .sum::<usize>()
+                > 16384
+            || s.request.include.len() + s.request.exclude.len() > 256
+        {
+            return Err("Zu viele oder zu lange Suchfilter".into());
+        }
+        if active
+            .iter()
+            .any(|old| old.is(&s.request.project_path, &s.request.request_id))
+        {
+            return Err("Such-ID bereits aktiv".into());
+        }
+        if active.len() >= 64 {
+            return Err("Zu viele aktive Suchsitzungen".into());
+        }
+        active.push(s.clone());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    let owner = s.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         scan(&s, &dir, &on_event).or_else(|e| {
             s.send(
                 &on_event,
@@ -407,20 +465,27 @@ pub async fn project_search_start(
         })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    if owner.request.paths_only || result.is_err() || owner.results.lock().unwrap().is_empty() {
+        ACTIVE
+            .lock()
+            .unwrap()
+            .retain(|other| !Arc::ptr_eq(other, &owner));
+    }
+    result
 }
 
 #[tauri::command]
 pub fn project_search_cancel(project_path: String, request_id: String) {
     let mut active = ACTIVE.lock().unwrap();
-    if active
-        .as_ref()
-        .is_some_and(|s| s.is(&project_path, &request_id))
-    {
-        if let Some(s) = active.take() {
+    active.retain(|s| {
+        if s.is(&project_path, &request_id) {
             s.cancelled.store(true, Ordering::Release);
+            return false;
         }
-    }
+        true
+    });
 }
 
 fn replace_file(
@@ -451,6 +516,13 @@ fn replace_file(
     if current != version {
         return Err("Datei wurde inzwischen geändert".into());
     }
+    let normalized;
+    let template = if text.contains("\r\n") && template.contains('\n') {
+        normalized = template.replace("\r\n", "\n").replace('\n', "\r\n");
+        &normalized
+    } else {
+        template
+    };
     let (matches, output) = evaluate(s, re, &text, ids.len(), Some((&ids, template)))?;
     if output.len() + if bom { 3 } else { 0 } > crate::files::MAX_SIZE as usize {
         return Err("Ergebnis größer als 1 MiB".into());
@@ -477,11 +549,18 @@ pub async fn project_search_replace(
     let s = ACTIVE
         .lock()
         .unwrap()
-        .clone()
-        .filter(|s| s.is(&request.project_path, &request.request_id))
+        .iter()
+        .find(|s| !s.request.paths_only && s.is(&request.project_path, &request.request_id))
+        .cloned()
         .ok_or("Suche ist nicht mehr aktuell")?;
     tauri::async_runtime::spawn_blocking(move || {
-        if request.files.len() > LIMIT
+        if request
+            .files
+            .iter()
+            .map(|file| file.match_ids.len())
+            .sum::<usize>()
+            > LIMIT
+            || request.files.len() > LIMIT
             || request.replacement.len() > 4096
             || request.replacement.contains('\0')
         {
@@ -526,6 +605,7 @@ mod tests {
                 case_sensitive: false,
                 include: vec![],
                 exclude: vec![],
+                paths_only: false,
             },
             cancelled: AtomicBool::new(false),
             results: Mutex::default(),
@@ -569,6 +649,125 @@ mod tests {
                 .0
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn independent_requests_in_one_project() {
+        let first = Arc::new(session("hello"));
+        let mut second = session("world");
+        second.request.request_id = "second".into();
+        let second = Arc::new(second);
+        let mut paths = session(".");
+        paths.request.request_id = "paths".into();
+        paths.request.paths_only = true;
+        let paths = Arc::new(paths);
+        ACTIVE
+            .lock()
+            .unwrap()
+            .extend([first.clone(), second.clone(), paths.clone()]);
+        project_search_cancel("p".into(), "r".into());
+        assert!(first.stopped());
+        assert!(!second.stopped() && !paths.stopped());
+        project_search_cancel("p".into(), "second".into());
+        project_search_cancel("p".into(), "paths".into());
+    }
+
+    #[test]
+    fn parallel_roots_cancel_and_limit() {
+        let make = || {
+            let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+            let mut s = session("a.");
+            s.request.regex = false;
+            s.request.project_path = dir.path().to_string_lossy().into_owned();
+            s.request.include = vec!["*.txt".into()];
+            s.request.exclude = vec!["skip.txt".into()];
+            for n in 0..64 {
+                std::fs::write(dir.path().join(format!("{n}.txt")), "a. ax ".repeat(100)).unwrap();
+            }
+            for name in ["skip.txt", "skip.rs"] {
+                std::fs::write(dir.path().join(name), "a.").unwrap();
+            }
+            let s = Arc::new(s);
+            ACTIVE.lock().unwrap().push(s.clone());
+            (dir, s)
+        };
+        let (left, a) = make();
+        let (right, b) = make();
+        let weak = Arc::downgrade(&a);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let start = Instant::now();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let left_path = a.request.project_path.clone();
+                let channel = Channel::new(move |_| {
+                    tx.send(()).unwrap();
+                    let now = Instant::now();
+                    project_search_cancel(left_path.clone(), "r".into());
+                    eprintln!("Cancel: {:?}", now.elapsed());
+                    Ok(())
+                });
+                scan(&a, left.path(), &channel).unwrap();
+            });
+            let channel = Channel::new(|_| Ok(()));
+            scan(&b, right.path(), &channel).unwrap();
+            worker.join().unwrap();
+        });
+        assert_eq!(rx.iter().count(), 2);
+        assert!(a.stopped() && !b.stopped());
+        assert!(a.results.lock().unwrap().len() <= 32);
+        drop(a);
+        assert!(weak.upgrade().is_none());
+        let results = b.results.lock().unwrap();
+        assert_eq!(results.len(), 50);
+        assert_eq!(
+            results.values().map(|(_, ids)| ids.len()).sum::<usize>(),
+            LIMIT
+        );
+        eprintln!(
+            "Parallel scan with cancellation and {LIMIT} hits: {:?}",
+            start.elapsed()
+        );
+        project_search_cancel(b.request.project_path.clone(), "r".into());
+    }
+
+    #[test]
+    fn invalid_regex_and_cancel() {
+        let mut s = session("(");
+        s.request.regex = true;
+        assert!(s.pattern().is_err());
+        let s = session("x");
+        s.cancelled.store(true, Ordering::Release);
+        assert!(evaluate(&s, &s.pattern().unwrap(), "x", LIMIT, None).is_err());
+    }
+
+    #[test]
+    fn nested_ignore_and_scan_latency() {
+        let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        std::fs::write(root.join(".gitignore"), "*.txt\n").unwrap();
+        std::fs::write(root.join("sub/.gitignore"), "!keep*.txt\nkeep0.txt\n").unwrap();
+        for n in 0..1025 {
+            std::fs::write(root.join(format!("sub/keep{n}.txt")), "🚀Ä1\r\n".repeat(32)).unwrap();
+        }
+        std::fs::write(root.join("sub/binary.txt"), [0, 1]).unwrap();
+        assert!(read(root, "sub/binary.txt").is_err());
+        let s = session("ä1");
+        let re = s.pattern().unwrap();
+        let start = Instant::now();
+        let mut count = 0;
+        for entry in walk(root, filter(root, &[]).unwrap()).flatten() {
+            if entry.path().extension().is_some_and(|ext| ext == "txt") {
+                let name = entry.file_name().to_str().unwrap();
+                let (text, _, _) = read(root, &format!("sub/{name}")).unwrap();
+                count += evaluate(&s, &re, &text, LIMIT, None).unwrap().0.len();
+                if count == 32 {
+                    eprintln!("First file: {:?}", start.elapsed());
+                }
+            }
+        }
+        eprintln!("1024 files: {:?}", start.elapsed());
+        assert_eq!(count, 1024 * 32);
     }
 
     #[test]

@@ -5,11 +5,13 @@ mod file_watch;
 mod files;
 mod git;
 mod images;
+mod language_files;
 mod lsp;
 mod project;
 mod project_search;
 mod remote;
 mod secrets;
+mod ai_requests;
 mod sidecar;
 mod terminal;
 
@@ -393,6 +395,7 @@ pub fn run() {
             delete_chat,
             images::save_image,
             images::load_image,
+            git::control::git_control,
             git_overview,
             git_init,
             git_commit,
@@ -407,6 +410,7 @@ pub fn run() {
             logout_chatgpt,
             cancel_agent,
             answer_agent,
+            ai_requests::ai_request,
             cli::take_project_to_open,
             files::list_dir,
             files::read_file,
@@ -421,6 +425,7 @@ pub fn run() {
             project_search::project_search_start,
             project_search::project_search_cancel,
             project_search::project_search_replace,
+            language_files::language_files,
             lsp::lsp_detect,
             lsp::lsp_start,
             lsp::lsp_request,

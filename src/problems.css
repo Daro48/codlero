@@ -74,6 +74,24 @@
   font-weight: 500;
 }
 .problems-panel svg { flex: none; }
+.problems-panel .problem-list > p {
+  margin: 1.5em auto;
+  max-width: 48ch;
+  line-height: 1.6;
+  text-align: center;
+}
+.problems-panel details details {
+  margin-inline-start: 10px;
+  border-inline-start: 1px solid var(--border);
+}
+.problems-panel details details summary { background: transparent; }
+.problems-panel details details details summary {
+  font-weight: 500;
+  color: var(--muted);
+}
+.problems-panel summary::marker { color: var(--muted); }
+.problems-panel .problem-list { scrollbar-gutter: stable; }
+.problems-panel .problem-item span { min-width: 0; }
 .problems-panel .error span { color: var(--danger); }
 .problems-panel .warning span { color: var(--warning); }
 .problems-panel .info span { color: var(--blue); }

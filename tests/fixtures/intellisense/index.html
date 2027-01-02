@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<div id="editor" style="width:900px;height:550px"></div>
+<script type="module">
+import * as monaco from "monaco-editor";
+import {projectClient} from "/src/language-client.ts";
+import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
+import TSWorker from "monaco-editor/languages/features/typescript/ts.worker.js?worker";
+window.MonacoEnvironment = {getWorker: (_,label) => label === "typescript" ? new TSWorker() : new EditorWorker()};
+const providers = {};
+const languages = new Proxy({...monaco.languages}, {
+  get(target, key) {
+    if (!String(key).startsWith("register")) return target[key];
+    return (selector, provider, ...args) => {
+      providers[key] = provider;
+      return target[key](selector, provider, ...args);
+    };
+  }
+});
+const files = {
+  "tsconfig.json": JSON.stringify({compilerOptions:{jsx:"preserve",module:"ESNext",moduleResolution:"bundler",target:"ES2022"}}),
+  "app.tsx": 'import { add } from "./lib";\nadd(1, 2);',
+  "lib.tsx": 'export function add(x:number,y:number){return x+y}\nexport function Card(props:{title:string}){return <div/>}'
+};
+window.__TAURI_INTERNALS__ = {invoke: async (method,{paths}) => {
+  if (method !== "language_files") throw Error(method);
+  return (paths ?? Object.keys(files)).filter(path=>Object.hasOwn(files,path))
+    .map(path=>({path,text:files[path],version:"1:1"}));
+}};
+const create = name => monaco.editor.createModel(files[name],"typescript",monaco.Uri.file("/project/"+name));
+const model = create("app.tsx"), lib = create("lib.tsx");
+const view = monaco.editor.create(document.querySelector("#editor"), { model, theme:"vs-dark" });
+const opened=[];
+window.addEventListener("codlero:open-file",e=>opened.push(e.detail));
+const client = projectClient({...monaco,languages},"/project",()=>true,
+  model=>model.uri.path.slice("/project/".length),()=>{});
+Object.assign(window,{model,lib,view,opened,providers,client,monaco});
+view.focus();
+</script>

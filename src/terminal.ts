@@ -12,11 +12,18 @@ import { zoomKey } from "./zoom-steps.ts";
 import { button, make } from "./view.ts";
 import { consumeRun, type TerminalRun } from "./terminal-run.ts";
 
+import { sessionEvents } from "./terminal-session-events.ts";
+import { linkFiles } from "./terminal-session-links.ts";
+
+type Group = { direction: "row" | "column" };
 type Notice = { text: string; error?: boolean; restart?: boolean };
 
 /** Eine Shell mit ihrer Anzeige. Sie läuft weiter, auch wenn gerade eine andere oder ein anderes Projekt offen ist. */
 type Session = {
   run?: TerminalRun;
+  shell?: string;
+  group: Group;
+  events: ReturnType<typeof sessionEvents>;
   id: string;
   path: string;
   /** Steht im Reiter und ist im Projekt eindeutig. */
@@ -91,7 +98,34 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   const closeButton = iconButton("close", "Terminal schließen", () => toggle(), "Strg+Ö");
   searchButton.setAttribute("aria-expanded", "false");
   const tools = make("div", "term-tools");
-  tools.append(searchButton, clearButton, restartButton, closeButton);
+  const shells = make("select", "term-shell");
+  shells.title = "Shell für neue Terminals";
+  shells.setAttribute("aria-label", shells.title);
+  shells.add(new Option("Standard", ""));
+  function action(label: string, title: string, click: () => void) {
+    const node = button(label, "term-action", click);
+    node.title = title;
+    node.setAttribute("aria-label", title);
+    return node;
+  }
+  tools.append(shells,
+    action("◫", "Vertikal teilen", () => split("row")),
+    action("⬒", "Horizontal teilen", () => split("column")),
+    action("✎", "Reiter umbenennen", () => shown && rename(shown)),
+    action("Ctrl+C", "Programm unterbrechen", () => {
+      if (!shown || shown.state === "ended") return;
+      shown.input += "\x03";
+      void sync(shown);
+      shown.term.focus();
+    }),
+    action("Ask", "Mit Ask analysieren", () => {
+      if (!shown || shown.path !== context.projectPath()) return;
+      if (!shown.events.ask(shown.term.getSelection())) {
+        noticeBar.hidden = false;
+        noticeText.textContent = "Markiere die Ausgabe, die Ask analysieren soll.";
+      }
+    }),
+    searchButton, clearButton, restartButton, closeButton);
   const title = make("strong", "", "Terminal");
   const tabs = make("div", "term-tabs");
   tabs.setAttribute("role", "group");
@@ -170,7 +204,9 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   let rewrapped = false;
 
   // Nach einem Neuladen der Seite gehören die alten Shells niemandem mehr.
-  const ready = invoke("terminal_close_all").catch((err) => console.error(err));
+  const ready = invoke<string[] | null>("terminal_close_all", { listShells: true }).then(paths => {
+    for (const path of paths ?? []) shells.add(new Option(folderName(path), path));
+  }).catch((err) => console.error(err));
 
   // --- Farben ---
 
@@ -226,11 +262,10 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
       tab.classList.toggle("term-ended", session.state === "ended");
       const ended = session.state === "ended";
       open.title = ended ? "Diese Shell ist beendet" : open.textContent ?? "";
-      open.setAttribute("aria-label", `Terminal ${session.number}${ended ? ", beendet" : ""}`);
+      open.setAttribute("aria-label", `${open.textContent}${ended ? ", beendet" : ""}`);
       if (session === shown) open.setAttribute("aria-current", "true");
       else open.removeAttribute("aria-current");
-      // Das letzte bleibt, zum Ausblenden gibt es den Knopf ganz rechts.
-      close.hidden = own.length < 2;
+      close.hidden = false;
     }
   }
 
@@ -287,7 +322,7 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   /** Passt das sichtbare Terminal an den Platz an. Die neue Größe meldet `onResize` weiter. */
   function resize() {
     if (!shown || root.hidden || !body.clientWidth || !body.clientHeight) return;
-    shown.fit.fit();
+    for (const pane of sessions) if (!pane.screen.hidden) pane.fit.fit();
     // In einer schmalen Leiste rutscht der aktive Reiter sonst aus dem Blick.
     shown.tab.root.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
@@ -297,7 +332,12 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     if (session !== shown) unmark();
     shown = session;
     if (session) session.used = ++uses;
-    for (const other of sessions) other.screen.hidden = other !== session;
+    body.style.flexDirection = session?.group.direction ?? "row";
+    for (const other of sessions) {
+      other.screen.hidden = other.group !== session?.group;
+      other.screen.classList.toggle("term-current", other === session);
+    }
+    session?.events.focus();
     renderTabs();
     renderNotice();
     renderPaste();
@@ -457,7 +497,8 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     return number;
   }
 
-  function start(path: string, number = freeNumber(path), run?: TerminalRun): Session {
+  function start(path: string, number = freeNumber(path), run?: TerminalRun,
+    group: Group = { direction: "row" }, shell = shells.value): Session {
     const term = new Terminal({
       cursorBlink: true,
       fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace',
@@ -488,9 +529,10 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     const next = inProject(path).find((other) => other.number > number);
     tabs.insertBefore(tab.root, next?.tab.root ?? null);
 
+    const id = crypto.randomUUID();
     const session: Session = {
-      run,
-      id: crypto.randomUUID(),
+      run, id, group, shell: shell || undefined,
+      events: sessionEvents(path, id),
       path,
       number,
       used: 0,
@@ -505,6 +547,13 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
       sending: false,
     };
     sessions.add(session);
+    linkFiles(term, path);
+    tab.open.ondblclick = () => rename(session);
+    const activate = () => {
+      if (!screen.hidden && shown !== session && sessions.has(session)) show(session);
+    };
+    screen.addEventListener("pointerdown", activate, true);
+    screen.addEventListener("focusin", activate);
 
     // Muss vor der ersten Ausgabe stehen: Windows wartet beim Start auf die Antwort zur Cursorposition.
     term.onData((data) => {
@@ -544,16 +593,25 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
     const output = new Channel<ArrayBuffer | { code: number | null }>();
     output.onmessage = (message) => {
       if (session.state === "ended") return;
-      if (message instanceof ArrayBuffer) term.write(new Uint8Array(message));
-      else end(session, { text: `${session.run?.path ?? "Die Shell"} wurde beendet${message.code ? ` (Code ${message.code})` : ""}.` });
+      if (message instanceof ArrayBuffer) {
+        const data = new Uint8Array(message);
+        session.events.write(data);
+        term.write(data);
+        return;
+      }
+      session.events.close(message.code, true);
+      end(session, { text: `${session.run?.path ?? "Die Shell"} wurde beendet${message.code ? ` (Code ${message.code})` : ""}.` });
     };
     try {
       await ready;
       if (!sessions.has(session)) return;
       if (session.run && path !== context.projectPath()) throw new Error("Projekt gewechselt. Start abgebrochen.");
       session.size = sizeOf(term);
-      await invoke("terminal_open", { id, projectPath: path, cols: term.cols, rows: term.rows, output, run: session.run });
+      session.events.open(session.run?.path);
+      if (shown === session) session.events.focus();
+      await invoke("terminal_open", { id, shell: session.shell, projectPath: path, cols: term.cols, rows: term.rows, output, run: session.run });
     } catch (err) {
+      session.events.close(null);
       if (session.state !== "ended") end(session, { text: String(err), error: true });
       return;
     }
@@ -607,11 +665,46 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
 
   function remove(session: Session) {
     session.state = "ended";
+    session.events.close(null);
     stop(session);
     sessions.delete(session);
     session.term.dispose();
     session.screen.remove();
     session.tab.root.remove();
+  }
+
+  function rename(session: Session) {
+    const input = make("input", "term-name");
+    const { open } = session.tab;
+    if (open.hidden) return;
+    input.value = open.textContent ?? "";
+    input.maxLength = 48;
+    input.setAttribute("aria-label", "Terminalname");
+    open.hidden = true;
+    open.before(input);
+    input.onkeydown = event => {
+      if (event.key === "Escape") input.value = "";
+      else if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      input.blur();
+      shown?.term.focus();
+    };
+    input.onblur = () => {
+      if (input.value.trim()) open.textContent = input.value.trim();
+      input.remove();
+      open.hidden = false;
+      renderTabs();
+      resize();
+    };
+    input.focus();
+    input.select();
+  }
+
+  function split(direction: Group["direction"]) {
+    if (!shown || !shownPath) return;
+    shown.group.direction = direction;
+    show(start(shownPath, freeNumber(shownPath), undefined, shown.group));
+    shown.term.focus();
   }
 
   function add() {
@@ -623,17 +716,28 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
   /** Beendet eine Shell samt Reiter. War sie zu sehen, kommt die davor benutzte nach vorn. */
   function closeSession(session: Session) {
     remove(session);
-    if (session === shown && shownPath) select(shownPath);
-    else renderTabs();
+    if (session === shown && shownPath) {
+      const remaining = find(shownPath);
+      show(remaining);
+      if (!remaining) {
+        shownPath = undefined;
+        toggle();
+      }
+    } else {
+      renderTabs();
+      resize();
+    }
     shown?.term.focus();
   }
 
   /** Ersetzt die sichtbare Shell durch eine neue an derselben Stelle. */
   function restart() {
     if (!shownPath) return;
-    const number = shown?.number;
-    if (shown) remove(shown);
-    show(start(shownPath, number));
+    const previous = shown;
+    if (previous) remove(previous);
+    const fresh = start(shownPath, previous?.number, undefined, previous?.group, previous?.shell ?? "");
+    if (previous) fresh.tab.open.textContent = previous.tab.open.textContent;
+    show(fresh);
     shown?.term.focus();
   }
 
@@ -736,8 +840,8 @@ export function createTerminalPanel(root: HTMLElement, context: { projectPath: (
       return;
     }
     refresh();
-    if (shown?.state === "ended" && !shown.run) restart();
-    else shown?.term.focus();
+    resize();
+    shown?.term.focus();
   }
 
   /**

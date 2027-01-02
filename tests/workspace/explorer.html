@@ -1,0 +1,99 @@
+<!doctype html>
+<meta charset="utf-8">
+<main></main><output>pending</output>
+<script type="module">
+import {mockIPC, mockWindows} from "@tauri-apps/api/mocks";
+import {emit} from "@tauri-apps/api/event";
+
+const result = document.querySelector("output");
+const wait = (ms=100)=>new Promise(resolve=>setTimeout(resolve,ms));
+const check = (ok,label)=>{ if (!ok) throw Error(label + " " + document.querySelector("main").innerText); };
+try {
+  const values = new Map();
+  Object.defineProperty(window,"localStorage",{value:{
+    getItem:key=>values.get(key)??null, setItem:(key,value)=>values.set(key,value)
+  }});
+  mockWindows("main");
+  const docs = new Map([["a.ts","export default 1"],["b.ts",'import a from "./a"']]);
+  let moves=0, writes=0, fail=true;
+  const watched = new Set();
+  let trace="";
+  window.onerror=message=>{trace+=message};
+  mockIPC((cmd,args)=>{
+    trace+=" "+cmd;
+    const {path,projectPath,newPath}=args;
+    if(cmd==="inspect_project") return {path};
+    if(cmd==="watch_project") return void watched.add(projectPath);
+    if(cmd==="unwatch_project") return void watched.delete(projectPath);
+    if(cmd==="list_dir") return path ? [] : [
+      {path:"dir",name:"dir",isDir:true},
+      ...[...docs.keys()].filter(p=>!p.includes("/")).map(path=>({path,name:path,isDir:false}))
+    ];
+    if(cmd==="read_file") return {text:docs.get(path),revision:"before"};
+    if(cmd==="move_entry"){
+      moves++;
+      if(fail) throw Error("collision");
+      docs.set(newPath,docs.get(path));
+      docs.delete(path);
+      docs.set("b.ts","external");
+      return;
+    }
+    if(cmd==="write_file"){
+      writes++;
+      if(args.expectedRevision==="before") throw Error("REVISION_CONFLICT");
+      docs.set(path,args.text);
+      return;
+    }
+    throw Error(cmd);
+  },{shouldMockEvents:true});
+  const {createFilesPanel}=await import("../../src/files.ts");
+  localStorage.setItem("codlero.workspace",JSON.stringify({version:1,host:"/a",active:"/b",roots:["/a","/b"]}));
+  const context={projectPath:()=>"/a"};
+  let refresh=0;
+  addEventListener("codlero:editor-refresh",()=>refresh++);
+  const mount=()=>createFilesPanel(document.querySelector("main"),context);
+  let panel=mount();
+  await wait();
+  check(context.projectPath()==="/b" && refresh && watched.size===2,"restore");
+  const select=document.querySelector(".files-roots select");
+  select.value="/a";
+  select.dispatchEvent(new Event("change"));
+  panel.dispose();
+  await wait();
+  panel=mount();
+  await wait();
+  check(context.projectPath()==="/a","restart");
+  const row=p=>document.querySelector('[data-path="'+p+'"]');
+  for(const kind of ["created","deleted"]){
+    if(kind==="created") docs.set("external.ts","x"); else docs.delete("external.ts");
+    await emit("codlero:file-changed",{projectPath:"/a",path:"external.ts",kind});
+    await wait(400);
+    check(!!row("external.ts")===(kind==="created"),kind);
+  }
+  async function drag(){
+    const dataTransfer=new DataTransfer();
+    for(const [type,path] of [["dragstart","a.ts"],["dragover","dir"],["drop","dir"]])
+      row(path).dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}));
+    for(let i=0;i<80 && !document.querySelector("dialog[open]");i++) await wait(50);
+    const dialog=document.querySelector("dialog[open]");
+    check(dialog?.innerText.includes("./dir/a"),"preview " + dialog?.textContent + " moves=" + moves + trace);
+    dialog.close("apply");
+    await wait();
+  }
+  await drag();
+  check(!moves,"unknown");
+  let dirty=true;
+  addEventListener("codlero:editor-dirty",e=>e.detail.respond(dirty?["a.ts"]:[]));
+  addEventListener("codlero:editor-is-open",e=>e.detail.checked=true);
+  await drag();
+  check(!moves,"dirty");
+  dirty=false;
+  await drag();
+  check(moves===1 && !writes && docs.has("a.ts"),"collision");
+  fail=false;
+  await drag();
+  check(writes===1 && docs.get("b.ts")==="external" && docs.get("dir/a.ts")==="export default 1","revision");
+  panel.dispose();
+  result.textContent="PASS";
+} catch(error){result.textContent=String(error)+" "+error.stack}
+</script>

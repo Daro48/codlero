@@ -197,9 +197,48 @@
   background: var(--code-bg, var(--bg));
 }
 
-.term-screen {
-  height: 100%;
+.term-body {
+  display: flex;
+  gap: 4px;
 }
+
+.term-screen {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.term-screen.term-current:not(:only-of-type) {
+  outline: 1px solid var(--blue);
+}
+
+.term-head {
+  flex-wrap: wrap;
+}
+
+.term-head .term-tabs {
+  flex: 1 1 120px;
+}
+
+.term-tools {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.term-shell, .term-action, .term-name {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 3px 6px;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.term-shell, .term-name { max-width: 120px; }
+.term-action:hover { border-color: var(--blue); }
 
 .term-empty {
   margin: 6px 0;

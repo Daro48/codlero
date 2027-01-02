@@ -44,6 +44,21 @@ export class DocumentBuffer {
     return this.dirty || this.busy || this.conflict || this.issue ? undefined : this.revision;
   }
 
+  // External deletion can invalidate a buffer without changing Monaco's version.
+  get closeToken() {
+    return JSON.stringify([this.generation,this.version,this.dirty,this.conflict,this.issue]);
+  }
+
+  get draftRevision() { return this.conflict ? undefined : this.revision; }
+
+  restoreDraft(draft:{path:string;revision:string;text:string}) {
+    if (this.busy || this.dirty || this.issue || this.conflict ||
+        this.path !== draft.path || this.revision !== draft.revision) return false;
+    this.edit(draft.text);
+    this.replace(this.text);
+    return true;
+  }
+
   edit(text:string) {
     this.text = text;
     this.version++;

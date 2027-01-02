@@ -115,6 +115,33 @@ test("Cursor trennt Arbeit, Ask und erneute Arbeit", async t => {
 
 const nextTick = () => new Promise((resolve) => setImmediate(resolve));
 
+test("Explizites null und einmalige Aufträge verwenden keine Cursor-Sitzung erneut", async () => {
+  const { host, log, events } = setup({ onSend: finished });
+  await host.handle(command());
+  await host.handle(command({ resumeId: null }));
+  await host.handle(command({ once: true, resumeId: "agent-2" }));
+  await host.handle(command());
+  assert.equal(log.created.length, 4);
+  assert.equal(log.disposed, 3);
+  assert.deepEqual(log.resumed, []);
+  assert.deepEqual(events.filter(e => e.type === "session").map(e => e.sessionId),
+    ["agent-1", "agent-2", "agent-4"]);
+});
+
+test("Ask verwirft injizierte Rechte und delegiert keine Freigaben", async () => {
+  const { host, log } = setup({ onSend: finished });
+  await host.handle(command({ cwd: process.cwd(), model: { id: "m", ask: true,
+    tools: ["task"], params: { shell: true, agent: "work", permission: "all", mcp: "team" } } }));
+  const [opts] = log.created;
+  assert.deepEqual(opts.model, { id: "m", params: [] });
+  assert.deepEqual(opts.tools, ["mcp"]);
+  for (const kind of ["shell", "edit", "task", "send_message"]) {
+    assert.equal((await opts.local.onToolApproval({ kind })).kind, "rejected");
+    assert.equal(opts.local.customTools[kind], undefined);
+  }
+  assert.equal(log.disposed, 1);
+});
+
 test("streamt Text und Werkzeuge und meldet das Ende", async () => {
   const { host, events } = setup({
     onSend: async (_text, { onDelta }) => {

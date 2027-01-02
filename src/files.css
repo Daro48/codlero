@@ -23,6 +23,15 @@
   font-size: var(--font-ui,13px);
 }
 
+.files-roots select {
+  flex: 1;
+  min-width: 0;
+  color: inherit;
+  background: var(--surface, Canvas);
+  border: 1px solid var(--border);
+  font: inherit;
+}
+
 .files-head strong {
   flex: 1;
   min-width: 0;

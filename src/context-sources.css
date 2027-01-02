@@ -1,0 +1,27 @@
+.context-toggle {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 3px 7px;
+  cursor: pointer;
+}
+.context-sources {
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid GrayText;
+  border-radius: 10px;
+  width: min(360px, 85vw);
+  max-height: 75vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 16px;
+  font-size: 13px;
+  line-height: 1.55;
+  box-shadow: 0 8px 36px #0004;
+}
+.context-sources label { display: flex; gap: 7px; padding: 4px 0; align-items: center; }
+.context-sources input { width: auto; margin: 0; }
+.context-sources ul { padding-inline-start: 18px; }
+.context-sources p { font-size: 12px; }

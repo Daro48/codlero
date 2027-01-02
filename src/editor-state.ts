@@ -29,7 +29,11 @@ export class ProjectState {
     if (!raw) return state;
     try {
       const data = JSON.parse(raw);
-      for (const path of data.paths) state.tabs.open(path, state.tabs.paths.length, data.pinned.includes(path));
+      if (!Array.isArray(data.paths) || !Array.isArray(data.pinned)) return state;
+      const pins = new Set(data.pinned);
+      const paths = [...new Set<string>(data.paths.filter(validPath))];
+      state.tabs.pinned = new Set(paths.filter(path=>pins.has(path)));
+      state.tabs.paths = [...state.tabs.pinned,...paths.filter(path=>!pins.has(path))];
       if (["horizontal","vertical"].includes(data.direction)) state.direction = data.direction;
       if (state.direction !== "single" && data.active === 1) state.active = 1;
       if (Number.isFinite(data.ratio)) state.ratio = Math.min(85, Math.max(15,data.ratio));

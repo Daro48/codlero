@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { samePath } from "./chat.ts";
 import "./git-panel.css";
+import { desk } from "./git/desk.ts";
 import { dateLabel, isSecret, splitPath } from "./git-text.ts";
 import { button, make } from "./view.ts";
 
@@ -91,27 +92,32 @@ export function createGitPanel(
     void act("Git wird eingerichtet …", "Git ist eingerichtet.", "git_init");
   });
 
+  const openDesk = desk({
+    projectPath: context.projectPath,
+    projectBusy: () => context.projectBusy() || !!job || !isShown(context.projectPath()),
+  }, () => void refresh());
+  const manage = button("Status · Diff · Branches · Verlauf", "", () => openDesk());
   const message = make("textarea");
   message.rows = 2;
-  message.placeholder = "Was hast du geändert? (Strg+Enter committet)";
+  message.placeholder = "Was hast du geändert? (Strg+Enter zeigt Vorschau)";
   message.setAttribute("aria-label", "Commit-Nachricht");
-  const commit = make("button", "primary", "Commit");
+  const commit = make("button", "primary", "Index prüfen …");
   commit.type = "submit";
-  commit.title = "Änderungen committen (Strg+Enter)";
+  commit.title = "Indexvorschau (Strg+Enter)";
   const changesTitle = make("span", "git-title");
   const secretWarning = make("p", "hint error");
   const noChanges = make("p", "hint", "Alles gesichert. Neue Änderungen erscheinen hier.");
   const files = make("ul", "git-files");
   const moreFiles = make("p", "hint");
   const commitForm = make("form", "git-section");
-  commitForm.append(changesTitle, message, commit, secretWarning, noChanges, files, moreFiles);
+  commitForm.append(manage, changesTitle, message, commit, secretWarning, noChanges, files, moreFiles);
   commitForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const projectPath = context.projectPath();
     const text = message.value;
     const done = () => forgetMessage(projectPath, text);
-    const ok = await act("Wird committet …", "Commit gespeichert.", "git_commit", { message: text }, done);
-    if (!ok && !text.trim()) message.focus();
+    if (!text.trim()) return message.focus();
+    if (isShown(projectPath) && !job && !context.projectBusy()) openDesk(text, done);
   });
 
   const push = button("Push", "primary", () => {
@@ -251,7 +257,7 @@ export function createGitPanel(
 
   function drawChanges(changes: Change[], locked: boolean) {
     changesTitle.textContent = `Änderungen (${changes.length})`;
-    commit.disabled = locked || changes.length === 0;
+    commit.disabled = locked;
     const secrets = changes.filter(({ kind, path }) => kind !== "gelöscht" && isSecret(path));
     const names = secrets.map(({ path }) => path).join(", ");
     show(

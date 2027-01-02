@@ -1,0 +1,83 @@
+{
+  "head": "bf7d656edd138cd107b204a79266f595c9628d67",
+  "branch": "codlero/8fd860bd-3640d320-a4",
+  "started": "2027-01-02T09:29:23.661Z",
+  "node": "v24.14.1",
+  "platform": "win32",
+  "rows": [
+    {
+      "id": "QA-005",
+      "scenario": "TypeScript und Vite",
+      "command": "npm run build",
+      "status": "PASS",
+      "stats": [
+        "✓ built in 2.93s"
+      ],
+      "skips": [],
+      "evidence": [],
+      "exit": 0,
+      "signal": null,
+      "at": "2027-01-02T09:29:29.990Z"
+    },
+    {
+      "id": "QA-003",
+      "scenario": "Sidecar separat",
+      "command": "npm test --prefix sidecar",
+      "status": "FAIL",
+      "stats": [
+        "ℹ tests 76",
+        "ℹ pass 74",
+        "ℹ fail 2",
+        "ℹ cancelled 0",
+        "ℹ skipped 0",
+        "ℹ todo 0"
+      ],
+      "skips": [],
+      "evidence": [
+        "✖ Ask startet isoliert und verweigert Arbeitswerkzeuge und Freigaben (5.2918ms)",
+        "✖ Cursor trennt Arbeit, Ask und erneute Arbeit (41.4681ms)",
+        "✖ failing tests:",
+        "✖ Ask startet isoliert und verweigert Arbeitswerkzeuge und Freigaben (5.2918ms)",
+        "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:",
+        "✖ Cursor trennt Arbeit, Ask und erneute Arbeit (41.4681ms)",
+        "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+        "at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {",
+        "generatedMessage: true,",
+        "code: 'ERR_ASSERTION',",
+        "actual: true,",
+        "expected: false,",
+        "operator: 'strictEqual',",
+        "diff: 'simple'",
+        "}"
+      ],
+      "exit": 1,
+      "signal": null,
+      "at": "2027-01-02T09:30:39.766Z"
+    },
+    {
+      "id": "QA-006",
+      "scenario": "Edge/Chromium, echter TS-Worker, simulierte Tauri-IPC",
+      "command": "node tests/production-e2e/browser.mjs",
+      "status": "FAIL",
+      "stats": [
+        "OK 1600,1000 ts.worker bestätigt"
+      ],
+      "skips": [],
+      "evidence": [
+        "if (error || !log.includes(\"QA-Worker geprüft\")) throw Error(error || \"Worker fehlt\");",
+        "Error: Error: editor Error: editor",
+        "if (error || !log.includes(\"QA-Worker geprüft\")) throw Error(error || \"Worker fehlt\");",
+        "^",
+        "Error: Error: editor Error: editor",
+        "at check (http://127.0.0.1:58428/index.html?html-proxy&index=0.js:73:49)",
+        "at run (http://127.0.0.1:58428/index.html?html-proxy&index=0.js:221:5)",
+        "at file:///C:/Users/danie/AppData/Local/de.codlero.app/worktrees/8fd860bd-3640d320/a4/scripts/ide-browser.mjs:383:62",
+        "at process.processTicksAndRejections (node:internal/process/task_queues:104:5)",
+        "Node.js v24.14.1"
+      ],
+      "exit": 1,
+      "signal": null,
+      "at": "2027-01-02T09:33:52.130Z"
+    }
+  ]
+}

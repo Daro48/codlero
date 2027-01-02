@@ -1,5 +1,7 @@
 import { windowStorage as localStorage } from "./window-storage.ts";
 import "./editor.css";
+import { visible, releasable, titles } from "./editor-performance";
+import { recovery } from "./editor-recovery";
 import { fileIcon, uiIcon } from "./explorer-icons";
 import { invoke } from "@tauri-apps/api/core";
 import type { EditorDocumentKey, EditorEngine } from "./editor-engine";
@@ -82,7 +84,54 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
     button("Eine Ansicht",()=>split("single")));
   (["save","save-all","undo","columns","rows","square"] as const).forEach((name,i) =>
     bar.children[i].replaceChildren(uiIcon(name)));
-  bar.append(play);
+  const drafts = button("Lokale Entwürfe",manageDrafts,"◇");
+  bar.append(drafts,play);
+
+  function draftCount() {
+    try {
+      const count = recovery(window.localStorage).list(current.projectPath).length;
+      drafts.textContent = count ? "◇" + count : "◇";
+    } catch { drafts.textContent = "◇!"; }
+  }
+
+  async function manageDrafts() {
+    const p = current, path = active(), entry = p.docs.get(path);
+    const valid = () => !disposed && current === p && active() === path &&
+      context.projectPath() === p.projectPath && p.docs.get(path) === entry;
+    try {
+      const store = recovery(window.localStorage);
+      const list = store.list(p.projectPath);
+      const old = list.find(d=>d.path === path);
+      const doc = entry?.buffer;
+      const saveLabel = old ? "Entwurf ersetzen" : "Entwurf sichern";
+      const choices = doc?.dirty && doc.draftRevision && !doc.busy ? [saveLabel] : [];
+      if (old) {
+        if (doc?.savedRevision === old.revision) choices.push("Wiederherstellen");
+        choices.push("Text kopieren","Entwurf löschen");
+      }
+      const others = list.filter(d=>d !== old);
+      const choice = await ask("Lokale Entwürfe – " + path +
+        ". Einmalige Sicherung im Klartext bis zur manuellen Löschung. Keine Geheimnisse sichern." +
+        (old && old.revision !== doc?.draftRevision ? " Dateiversion abweichend oder unbekannt. Nur Kopieren möglich." : "") +
+        (!old && !choices.length ? " Zum Sichern eine Datei bearbeiten." : ""),
+        [...choices,...others.map(d=>"Öffnen: " + d.path)]);
+      if (!valid() || !choice) return;
+      const other = others.find(d=>"Öffnen: " + d.path === choice);
+      if (other) open({projectPath:p.projectPath,path:other.path});
+      else if (choice === saveLabel && doc?.dirty && doc.draftRevision && !doc.busy) {
+        store.update(p.projectPath,path,old,{revision:doc.draftRevision,text:doc.text});
+        persist(p);
+      } else if (old && choice === "Text kopieren") await navigator.clipboard.writeText(old.text);
+      else if (old && choice === "Entwurf löschen") store.update(p.projectPath,path,old);
+      else if (old && choice === "Wiederherstellen" && doc) {
+        await sync(p,doc);
+        if (!valid()) return;
+        if (!doc.restoreDraft(old)) throw new Error("Datei geändert. Entwurf separat kopieren.");
+        render();
+      }
+    } catch (error) { await ask("Entwurfsaktion fehlgeschlagen. " + String(error),[]); }
+    finally { if (!disposed) draftCount(); }
+  }
   frame.append(tabs,bar,crumbs,warning,grid,info);
   root.append(frame);
   const sizes = new ResizeObserver(layout);
@@ -180,8 +229,17 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
     }
   }
 
+  let tabSignature = "";
   function renderTabs() {
     const list = current.state.tabs, left = tabs.scrollLeft;
+    // Skip rebuilding every tab on load completion and document sync.
+    const signature = JSON.stringify([current.projectPath,active(),list.paths.map(path=>{
+      const doc = current.docs.get(path)?.buffer;
+      return [path,list.pinned.has(path),!!doc?.dirty,!!doc?.issue || current.errors.has(path)];
+    })]);
+    if (signature === tabSignature) return;
+    tabSignature = signature;
+    const labels = titles(list.paths);
     const children = list.paths.map((path,index) => {
       const node = element("div","tab");
       node.dataset.path = path;
@@ -191,7 +249,7 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
       const issue = doc?.issue || current.errors.has(path);
       const label = path + (doc?.dirty ? " (ungespeichert)" : "") + (issue ? " (Problem)" : "");
       const select = button(label,()=>open({projectPath:current.projectPath,path}),"");
-      select.append(fileIcon(path),element("span","filename",list.title(path)));
+      select.append(fileIcon(path),element("span","filename",labels[index]));
       select.setAttribute("aria-pressed",String(path === active()));
       node.classList.toggle("is-active",path === active());
       node.classList.toggle("is-dirty",!!doc?.dirty);
@@ -233,6 +291,16 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
     tabs.scrollLeft = left;
   }
 
+  function trim(p:Project) {
+    const keep = p === current ? visible(p.state) : new Set<string>();
+    for (const path of p.pending.keys()) if (!keep.has(path)) p.pending.delete(path);
+    for (const [path,entry] of p.docs) {
+      if (keep.has(path) || !releasable(entry.buffer)) continue;
+      p.docs.delete(path);
+      release(entry);
+    }
+  }
+
   function render() {
     if (disposed) return;
     rendering = true;
@@ -253,6 +321,10 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
       }
     });
     rendering = false;
+    trim(p);
+    for (const file of visible(state)) {
+      if (!p.docs.has(file) && !p.pending.has(file) && !p.errors.has(file)) void load(p,file);
+    }
     renderTabs();
     const parts = path.split("/");
     const leaf = parts.pop();
@@ -321,7 +393,6 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
     const id = Symbol();
     p.pending.set(path,id);
     p.errors.delete(path);
-    if (current === p) render();
     try {
       const [engine,file] = await Promise.all([panes[0].ready(),p.io.read(path)]);
       if (disposed || p.pending.get(path) !== id) return;
@@ -409,11 +480,13 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
   async function sync(p:Project,doc:DocumentBuffer,discard = false) {
     await doc.sync(discard);
     if (p === current) render();
+    else trim(p);
   }
 
   async function write(p:Project,doc:DocumentBuffer) {
     await doc.save();
     if (p === current) render();
+    else trim(p);
   }
   async function save() {
     const entry = current.docs.get(active());
@@ -453,30 +526,38 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
     const {buffer,model} = entry;
     await buffer.idle();
     if (disposed || model.isDisposed()) return false;
-    if (!buffer.dirty) return true;
+    if (!buffer.dirty && !buffer.conflict) return true;
+    const token = buffer.closeToken;
+    if (buffer.conflict) {
+      const version = model.getVersionId();
+      const choice = await ask(buffer.path + " – " + buffer.issue + " Lokale Fassung verwerfen?",["Verwerfen"]);
+      return choice === "Verwerfen" && !disposed && !model.isDisposed() &&
+        version === model.getVersionId() && token === buffer.closeToken && !buffer.busy;
+    }
     const version = model.getVersionId();
     const choice = await ask("Änderungen an " + p.projectPath + "/" + buffer.path + " speichern?"
       + (buffer.issue ? " " + buffer.issue : ""),["Speichern","Verwerfen"]);
-    if (disposed || model.isDisposed() || model.getVersionId() !== version || buffer.busy) return false;
+    if (disposed || model.isDisposed() || model.getVersionId() !== version || token !== buffer.closeToken || buffer.busy) return false;
     if (choice === "Verwerfen") return true;
     if (choice !== "Speichern") return false;
     await write(p,buffer);
     if (buffer.dirty && buffer.issue) await ask("Speichern fehlgeschlagen · " + buffer.issue,[]);
-    return !buffer.dirty && !buffer.busy;
+    return !buffer.dirty && !buffer.conflict && !buffer.busy;
   }
 
   async function beforeClose() {
     if (dialog) return false;
-    const checked = new Map<Entry,number>();
+    const checked = new Map<Entry,string>();
     for (const p of projects.all.values()) {
       persist(p);
       for (const entry of p.docs.values()) {
+        const token = entry.buffer.closeToken;
         if (!await confirm(p,entry)) return false;
-        checked.set(entry,entry.model.getVersionId());
+        if (!entry.model.isDisposed()) checked.set(entry,token);
       }
     }
     for (const p of projects.all.values()) for (const entry of p.docs.values()) {
-      if (entry.buffer.busy || (entry.buffer.dirty && checked.get(entry) !== entry.model.getVersionId())) return false;
+      if (entry.buffer.busy || ((entry.buffer.dirty || entry.buffer.conflict) && checked.get(entry) !== entry.buffer.closeToken)) return false;
     }
     return true;
   }
@@ -495,6 +576,7 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
     if (p === current) capture();
     p.pending.delete(path);
     p.errors.delete(path);
+    p.state.positions.forEach(map=>map.delete(path));
     if (entry) {
       p.docs.delete(path);
       release(entry);
@@ -546,7 +628,8 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
         }
       }
       if (entry) void sync(p,entry.buffer);
-      else void load(p,next);
+      else if (p === current && visible(state).has(next)) void load(p,next);
+      else p.errors.delete(next);
     }
     if (p === current) render();
     else persist(p);
@@ -562,23 +645,32 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
       persist(current);
       target = undefined;
       panes.forEach(pane=>pane.show());
+      current.pending.clear();
     }
     initialized = true;
+    const previous = current;
     current = projects.get(projectPath);
+    if (previous !== current) trim(previous);
+    current.errors.clear();
+    draftCount();
     render();
     // Monaco tracks the first created view until a pane receives focus.
     if (current.state.active === 1) ensureSplit();
-    for (const path of current.state.tabs.paths) {
-      const entry = current.docs.get(path);
-      if (entry) void sync(current,entry.buffer);
-      else if (!current.pending.has(path)) void load(current,path);
-    }
+    for (const entry of current.docs.values()) void sync(current,entry.buffer);
     if (current.state.active === 0) ensureSplit();
   }
 
   function listen<T>(name:string,handler:(detail:T,event:Event)=>void) {
     window.addEventListener("codlero:" + name,event=>handler((event as CustomEvent<T>).detail,event),options);
   }
+  listen("editor-refresh",refresh);
+  listen<{projectPath:string;paths:string[];respond:(paths:string[])=>void}>("editor-dirty",detail=>{
+    const p = projects.all.get(detail.projectPath);
+    if (!p || !Array.isArray(detail.paths) || !detail.paths.every(validPath)) return;
+    const dirty = [...p.docs].filter(([path,entry])=>!releasable(entry.buffer) &&
+      detail.paths.some(root=>path === root || path.startsWith(root + "/")));
+    detail.respond(dirty.map(([path])=>path));
+  });
   listen<Location>("open-file",open);
   listen<Change>("file-changed",external);
   listen<{waitUntil:(result:Promise<boolean>)=>void}>("editor-before-close",detail=>detail.waitUntil(beforeClose()));
@@ -589,7 +681,7 @@ export function createEditor(root:HTMLElement, context:{projectPath:()=>string})
   window.addEventListener("beforeunload",event=>{
     persist(current);
     for (const p of projects.all.values()) for (const entry of p.docs.values()) {
-      if (entry.buffer.dirty) { event.preventDefault(); event.returnValue = true; return; }
+      if (entry.buffer.dirty || entry.buffer.conflict) { event.preventDefault(); event.returnValue = true; return; }
     }
   },options);
   root.addEventListener("keydown",event=>{

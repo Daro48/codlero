@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "lib": ["DOM", "DOM.Iterable", "ES2024"],
+    "module": "ESNext", "moduleResolution": "Bundler", "jsx": "preserve",
+    "strict": true, "noEmit": true, "types": ["node", "react", "react-dom"]
+  },
+  "include": ["page.tsx", "next-env.d.ts", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"]
+}

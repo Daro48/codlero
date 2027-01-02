@@ -14,6 +14,37 @@
 .project-search [hidden] {
   display: none !important;
 }
+dialog.ps-picker:not([open]) { display: none; }
+dialog.ps-picker {
+  width: min(620px, 94vw);
+  height: min(520px, 75vh);
+  margin: 10vh auto auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 16px 48px #0004;
+}
+.ps-picker::backdrop { background: #0005; }
+.ps-picker .ps-list button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  border-color: transparent;
+}
+.ps-picker button[aria-current="true"] { background: var(--blue-soft); color: var(--blue); }
+.project-search .ps-crumb { overflow-wrap: anywhere; color: var(--muted); }
+.project-search .ps-crumb button {
+  padding: 2px;
+  border: 0;
+  overflow-wrap: anywhere;
+  min-height: 24px;
+}
+.project-search .ps-row input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  min-height: 16px;
+  accent-color: var(--blue);
+}
 .project-search form,
 .project-search .ps-filter[open] {
   display: grid;

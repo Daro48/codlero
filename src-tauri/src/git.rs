@@ -1,6 +1,8 @@
 //! Gibt jedem Agenten eine eigene Kopie des Projekts (Git-Worktree) und führt die Ergebnisse zusammen.
 //! In den Branch des Nutzers committet dabei nichts, die Ergebnisse landen dort als offene Änderungen.
 
+pub(crate) mod control;
+
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},

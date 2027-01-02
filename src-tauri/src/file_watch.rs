@@ -74,6 +74,21 @@ mod tests {
                 break;
             }
         }
+        let wait_for = |kind: &str| {
+            let deadline = Instant::now() + Duration::from_secs(8);
+            loop {
+                let event = rx
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .unwrap();
+                if event.path == "src/a" && event.kind == kind {
+                    break;
+                }
+            }
+        };
+        std::fs::write(root.join("src/a"), "Änderung").unwrap();
+        wait_for("modified");
+        std::fs::remove_file(root.join("src/a")).unwrap();
+        wait_for("deleted");
         watches.stop("p").unwrap();
         watches.stop("p").unwrap();
         assert!(watches.0.lock().unwrap().is_empty());
@@ -174,7 +189,13 @@ impl Watches {
         let worker = thread::Builder::new()
             .name("Projektänderungen".into())
             .spawn(move || {
-                while let Ok(first) = rx.recv() {
+                loop {
+                    let first = match rx.recv_timeout(Duration::from_secs(3)) {
+                        Ok(input) => input,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                        Err(mpsc::RecvTimeoutError::Timeout) if root.is_dir() => continue,
+                        Err(mpsc::RecvTimeoutError::Timeout) => Input::Reset,
+                    };
                     let deadline = Instant::now() + Duration::from_millis(100);
                     let mut batch = Batch::default();
                     let mut item = first;
